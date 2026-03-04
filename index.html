@@ -385,6 +385,92 @@
             background: var(--danger);
             color: white;
         }
+
+        /* Status pills for student subject table */
+        .status-success {
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--success);
+        }
+
+        .status-warning {
+            background: rgba(245, 158, 11, 0.1);
+            color: var(--warning);
+        }
+
+        .status-danger {
+            background: rgba(239, 68, 68, 0.1);
+            color: var(--danger);
+        }
+
+        /* Stat card for student overall attendance */
+        .stat-card {
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .stat-card h3 {
+            margin: 0 0 0.5rem 0;
+            color: var(--text-muted);
+            font-size: 0.95rem;
+            font-weight: 500;
+        }
+
+        .stat-val {
+            font-size: 3rem;
+            font-weight: 600;
+            background: linear-gradient(90deg, var(--primary), var(--secondary));
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 0.5rem;
+        }
+
+        /* WebSocket status indicator */
+        .ws-status {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            margin-bottom: 1rem;
+        }
+
+        .ws-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--text-muted);
+            transition: background 0.3s;
+        }
+
+        .ws-dot.connected {
+            background: var(--success);
+            box-shadow: 0 0 6px var(--success);
+        }
+
+        .ws-dot.disconnected {
+            background: var(--danger);
+        }
+
+        .ws-dot.connecting {
+            background: var(--warning);
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.3;
+            }
+        }
     </style>
 </head>
 
@@ -396,7 +482,7 @@
             <span id="userHandle" style="color: var(--text-muted); font-size: 0.9rem;"></span>
             <button class="btn btn-outline" style="padding: 0.4rem 0.8rem; font-size: 0.85rem;"
                 onclick="logout()">Logout</button>
-            <button class="btn btn-outline"
+            <button id="forgetAccountBtn" class="btn btn-outline hidden"
                 style="padding: 0.4rem 0.8rem; font-size: 0.85rem; border-color: var(--danger); color: var(--danger);"
                 onclick="forgetAccount()">Forget Account</button>
         </div>
@@ -647,6 +733,10 @@
                     </div>
 
                     <div id="liveSessionTab" class="hidden">
+                        <div class="ws-status" id="wsStatusIndicator">
+                            <div class="ws-dot connecting" id="wsDot"></div>
+                            <span id="wsStatusText">Connecting to live feed...</span>
+                        </div>
                         <div
                             style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem;">
                             <h2 style="margin: 0;">Mark Attendance</h2>
@@ -858,6 +948,13 @@
             if (viewId !== 'loginView') {
                 document.getElementById('userInfo').classList.remove('hidden');
                 document.getElementById('userHandle').innerText = userRole.toUpperCase();
+                // Only faculty can forget/delete their account
+                const forgetBtn = document.getElementById('forgetAccountBtn');
+                if (userRole === 'faculty') {
+                    forgetBtn.classList.remove('hidden');
+                } else {
+                    forgetBtn.classList.add('hidden');
+                }
             } else {
                 document.getElementById('userInfo').classList.add('hidden');
             }
@@ -901,11 +998,34 @@
 
         // --- Live Session & Manual Attendance ---
         let liveWs = null;
+        function setWsStatus(state, text) {
+            const dot = document.getElementById('wsDot');
+            const statusText = document.getElementById('wsStatusText');
+            if (!dot || !statusText) return;
+            dot.className = 'ws-dot ' + state;
+            statusText.innerText = text;
+        }
+
         function initLiveSession() {
-            if (liveWs) liveWs.close();
+            if (liveWs) { try { liveWs.close(); } catch (e) { } }
+
+            const wsHost = (location.host && location.host !== '') ? location.host : '127.0.0.1:8000';
+            setWsStatus('connecting', 'Connecting to live feed...');
 
             // Connect to Live Feed WebSocket
-            liveWs = new WebSocket(`ws://${location.host === '127.0.0.1:8000' || location.host === 'localhost:8000' ? location.host : '127.0.0.1:8000'}/ws/live_attendance`);
+            liveWs = new WebSocket(`ws://${wsHost}/ws/live_attendance`);
+
+            liveWs.onopen = () => {
+                setWsStatus('connected', 'Live feed connected — waiting for IoT events');
+            };
+
+            liveWs.onclose = () => {
+                setWsStatus('disconnected', 'Live feed disconnected. Refresh to reconnect.');
+            };
+
+            liveWs.onerror = () => {
+                setWsStatus('disconnected', 'Connection error. Ensure server is running.');
+            };
 
             liveWs.onmessage = (event) => {
                 const data = JSON.parse(event.data);

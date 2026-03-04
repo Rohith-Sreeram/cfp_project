@@ -738,8 +738,7 @@ async def iot_endpoint(websocket: WebSocket):
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                 ''', (student["id"], section_id, datetime.now(), face_matches, rfid_matches, status_str, 0))
                 conn.commit()
-                
-                # Broadcast detection to live dashboard
+
                 detection_event = {
                     "type": "detection",
                     "student_name": student["name"],
@@ -747,12 +746,27 @@ async def iot_endpoint(websocket: WebSocket):
                     "status": status_str,
                     "timestamp": datetime.now().isoformat()
                 }
+
+                # Send response back to simulator/IoT device
+                await websocket.send_text(json.dumps(detection_event))
+
+                # Broadcast detection to live dashboard
                 for connection in faculty_connections:
                     try:
                         await connection.send_text(json.dumps(detection_event))
                     except:
                         pass
-                
+            else:
+                # No student matched — send feedback so simulator can display it
+                no_match_event = {
+                    "type": "no_match",
+                    "student_name": "Unknown",
+                    "reg_no": "N/A",
+                    "status": "No Match Found",
+                    "timestamp": datetime.now().isoformat()
+                }
+                await websocket.send_text(json.dumps(no_match_event))
+
     except WebSocketDisconnect:
         pass
     finally:
