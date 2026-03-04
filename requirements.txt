@@ -1,0 +1,11 @@
+ultralytics
+tensorflow
+keras-facenet
+opencv-python
+numpy
+fastapi
+uvicorn
+bcrypt
+PyJWT
+python-multipart
+websockets
