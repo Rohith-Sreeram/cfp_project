@@ -5,14 +5,8 @@ from ultralytics import YOLO
 import os
 
 # Initialize YOLOv8 for face detection
-# Note: yolov8n-face.pt is a specialized version, but we'll use yolov8n.pt 
-# and filter for 'person' or similar if face weights aren't available locally.
-# However, ultralytics has face-specific models often used.
-try:
-    # Use yolov8n-face if possible, else yolov8n
-    detector = YOLO("yolov8n-face.pt") 
-except:
-    detector = YOLO("yolov8n.pt")
+detector = YOLO("yolov8n.pt")
+
 
 # Initialize FaceNet (.h5)
 # If a specific .h5 file is not provided, we look for a default or use keras-facenet fallback

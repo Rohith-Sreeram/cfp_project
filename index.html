@@ -8,6 +8,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.23/jspdf.plugin.autotable.min.js"></script>
     <style>
         :root {
             --primary: #6366f1;
@@ -477,14 +479,21 @@
 <body>
 
     <header>
-        <div class="logo">AttendanceX</div>
-        <div id="userInfo" class="hidden" style="display: flex; align-items: center; gap: 1rem;">
-            <span id="userHandle" style="color: var(--text-muted); font-size: 0.9rem;"></span>
-            <button class="btn btn-outline" style="padding: 0.4rem 0.8rem; font-size: 0.85rem;"
-                onclick="logout()">Logout</button>
-            <button id="forgetAccountBtn" class="btn btn-outline hidden"
-                style="padding: 0.4rem 0.8rem; font-size: 0.85rem; border-color: var(--danger); color: var(--danger);"
-                onclick="forgetAccount()">Forget Account</button>
+        <div class="logo" style="cursor: pointer;" onclick="initApp()">AttendanceX</div>
+        <div id="userInfo" class="hidden" style="display: flex; align-items: center; gap: 1.5rem;">
+            <div id="headerProfile" style="text-align: right; line-height: 1.2;">
+                <div id="headerName" style="font-weight: 600; font-size: 0.9rem; color: white;"></div>
+                <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">
+                    <span id="headerEmail"></span> • <span id="headerRFID"></span>
+                </div>
+            </div>
+            <div style="display: flex; gap: 0.5rem; align-items: center;">
+                <button class="btn btn-outline" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;"
+                    onclick="logout()">Logout</button>
+                <button id="forgetAccountBtn" class="btn btn-outline hidden"
+                    style="padding: 0.4rem 0.8rem; font-size: 0.8rem; border-color: var(--danger); color: var(--danger);"
+                    onclick="forgetAccount()">Forget Account</button>
+            </div>
         </div>
     </header>
 
@@ -499,6 +508,10 @@
             </div>
 
             <form id="loginForm">
+                <div id="facultyNameGroup" class="form-group hidden">
+                    <label>Full Name</label>
+                    <input type="text" id="facultyName" placeholder="Dr. Jane Doe">
+                </div>
                 <div class="form-group">
                     <label id="usernameLabel">Faculty Email</label>
                     <input type="text" id="username" placeholder="faculty@school.com" required>
@@ -506,6 +519,10 @@
                 <div class="form-group">
                     <label>Password</label>
                     <input type="password" id="password" required>
+                </div>
+                <div id="facultyRFIDGroup" class="form-group hidden">
+                    <label>Faculty RFID ID</label>
+                    <input type="text" id="facultyRfid" placeholder="e.g. RFID_FAC_001">
                 </div>
                 <button type="submit" id="submitBtn" class="btn" style="width: 100%;">Sign In</button>
             </form>
@@ -521,6 +538,14 @@
 
         <!-- Faculty View -->
         <div id="facultyDashboard" class="hidden">
+            <!-- Faculty Global Nav -->
+            <nav class="nav-tabs" style="margin-bottom: 2rem;">
+                <button id="tab-classes" class="tab-btn active" onclick="showFacultyView('classes')">Classes</button>
+                <button id="tab-timetable" class="tab-btn" onclick="showFacultyView('timetable')">Timetable</button>
+                <button id="tab-liveGlobal" class="tab-btn" onclick="showFacultyView('live')">Live Attendance
+                    Feed</button>
+            </nav>
+
             <!-- Classes List View -->
             <div id="sectionsListView">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem;">
@@ -528,6 +553,56 @@
                     <button class="btn" onclick="showCreateSection()">+ Create Class</button>
                 </div>
                 <div id="sectionsGrid" class="section-grid"></div>
+            </div>
+
+            <!-- Timetable View -->
+            <div id="timetableView" class="hidden">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem;">
+                    <h2 style="margin: 0;">My Timetable</h2>
+                    <div style="display: flex; gap: 0.5rem;">
+                        <button class="btn btn-outline" onclick="editTimeSlots()">⚙️ Customize Headers</button>
+                        <button class="btn btn-outline" onclick="resetTimeSlots()">🔄 Reset Defaults</button>
+                        <button class="btn btn-outline" onclick="downloadTimetable()">📥 Download PDF</button>
+                    </div>
+                </div>
+
+                <div class="glass-card" style="margin-bottom: 2rem;">
+                    <h3>Add Schedule Entry</h3>
+                    <form id="timetableForm" style="display: flex; gap: 1rem; flex-wrap: wrap; align-items: end;">
+                        <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                            <label>Class</label>
+                            <select id="ttSectionSelect" required></select>
+                        </div>
+                        <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                            <label>Day</label>
+                            <select id="ttDaySelect" required>
+                                <option value="Monday">Monday</option>
+                                <option value="Tuesday">Tuesday</option>
+                                <option value="Wednesday">Wednesday</option>
+                                <option value="Thursday">Thursday</option>
+                                <option value="Friday">Friday</option>
+                                <option value="Saturday">Saturday</option>
+                                <option value="Sunday">Sunday</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                            <label>Start Time</label>
+                            <input type="time" id="ttStartTime" required>
+                        </div>
+                        <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                            <label>End Time</label>
+                            <input type="time" id="ttEndTime" required>
+                        </div>
+                        <button type="submit" class="btn">Add to Timetable</button>
+                    </form>
+                </div>
+
+                <div class="glass-card">
+                    <h3>Current Schedule</h3>
+                    <div id="timetableGridContainer" style="overflow-x: auto;">
+                        <!-- Grid dynamically injected here -->
+                    </div>
+                </div>
             </div>
 
             <!-- Create Class View -->
@@ -583,8 +658,6 @@
                         onclick="switchSectionTab('registerStudent')">Register Students</button>
                     <button id="tab-studentsList" class="tab-btn" onclick="switchSectionTab('studentsList')">Student
                         Details</button>
-                    <button id="tab-liveSession" class="tab-btn" onclick="switchSectionTab('liveSession')">Take
-                        Attendance</button>
                 </nav>
 
                 <div id="sectionTabContent">
@@ -731,191 +804,225 @@
                                 class="hidden"></p>
                         </div>
                     </div>
+                </div>
+            </div>
 
-                    <div id="liveSessionTab" class="hidden">
-                        <div class="ws-status" id="wsStatusIndicator">
-                            <div class="ws-dot connecting" id="wsDot"></div>
-                            <span id="wsStatusText">Connecting to live feed...</span>
-                        </div>
+            <!-- Global Live Session View -->
+            <div id="liveSessionTab" class="hidden">
+                <div class="ws-status" id="wsStatusIndicator">
+                    <div class="ws-dot connecting" id="wsDot"></div>
+                    <span id="wsStatusText">Connecting to live feed...</span>
+                </div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem;">
+                    <h2 style="margin: 0;">Mark Attendance</h2>
+                    <button class="btn"
+                        style="background: var(--success); box-shadow: 0 4px 12px rgba(16, 185, 129, 0.2);"
+                        onclick="submitSessionAttendance()">Finalize & Submit Session</button>
+                </div>
+
+                <div class="grid">
+                    <!-- Automated Version -->
+                    <div class="glass-card">
                         <div
-                            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem;">
-                            <h2 style="margin: 0;">Mark Attendance</h2>
-                            <button class="btn"
-                                style="background: var(--success); box-shadow: 0 4px 12px rgba(16, 185, 129, 0.2);"
-                                onclick="submitSessionAttendance()">Finalize & Submit Session</button>
+                            style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
+                            <div style="display: flex; align-items: center; gap: 0.5rem;">
+                                <div id="automationStatusDot"
+                                    style="width: 10px; height: 10px; background: var(--success); border-radius: 50%; box-shadow: 0 0 10px var(--success); transition: background 0.3s;">
+                                </div>
+                                <h3 style="margin: 0;">Automated Live Feed</h3>
+                            </div>
+                            <div style="display: flex; align-items: center; gap: 0.7rem;">
+                                <span id="automationLabel"
+                                    style="font-size: 0.8rem; color: var(--success); font-weight: 600;">Automation
+                                    ON</span>
+                                <label class="switch">
+                                    <input type="checkbox" id="masterAutomationToggle" checked
+                                        onchange="toggleAutomation(this.checked)">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1.5rem;">Verified
+                            detections appear in their respective categories below.</p>
+                        <div id="automationPausedBanner" class="hidden"
+                            style="background: rgba(245,158,11,0.12); border: 1px solid var(--warning); border-radius: 10px; padding: 0.7rem 1rem; margin-bottom: 1rem; color: var(--warning); font-size: 0.85rem; font-weight: 600; text-align: center;">
+                            ⏸ Automated detection is paused. New scans will NOT be recorded.
                         </div>
 
-                        <div class="grid">
-                            <!-- Automated Version -->
-                            <div class="glass-card">
-                                <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1rem;">
-                                    <div
-                                        style="width: 10px; height: 10px; background: var(--success); border-radius: 50%; box-shadow: 0 0 10px var(--success);">
-                                    </div>
-                                    <h3 style="margin: 0;">Automated Live Feed</h3>
+                        <div style="display: flex; flex-direction: column; gap: 2rem;">
+                            <!-- Fully Verified -->
+                            <div>
+                                <div
+                                    style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                                    <h4
+                                        style="color: var(--success); margin: 0; display: flex; align-items: center; gap: 0.5rem;">
+                                        <span>✅</span> Fully Verified (Face + RFID)
+                                    </h4>
+                                    <label class="switch" style="transform: scale(0.8);">
+                                        <input type="checkbox" id="toggleIncludeFully" checked>
+                                        <span class="slider"></span>
+                                    </label>
                                 </div>
-                                <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1.5rem;">Verified
-                                    detections appear in their respective categories below.</p>
-
-                                <div style="display: flex; flex-direction: column; gap: 2rem;">
-                                    <!-- Fully Verified -->
-                                    <div>
-                                        <div
-                                            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                                            <h4
-                                                style="color: var(--success); margin: 0; display: flex; align-items: center; gap: 0.5rem;">
-                                                <span>✅</span> Fully Verified (Face + RFID)
-                                            </h4>
-                                            <label class="switch" style="transform: scale(0.8);">
-                                                <input type="checkbox" id="toggleIncludeFully" checked>
-                                                <span class="slider"></span>
-                                            </label>
-                                        </div>
-                                        <div
-                                            style="max-height: 200px; overflow-y: auto; background: rgba(0,0,0,0.2); border-radius: 12px;">
-                                            <table>
-                                                <thead>
-                                                    <tr>
-                                                        <th>Student</th>
-                                                        <th>Reg No</th>
-                                                        <th>Time</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody id="fullyVerifiedTableBody"></tbody>
-                                            </table>
-                                        </div>
-                                    </div>
-
-                                    <!-- Only Face Verified -->
-                                    <div>
-                                        <div
-                                            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                                            <h4
-                                                style="color: var(--primary); margin: 0; display: flex; align-items: center; gap: 0.5rem;">
-                                                <span>👤</span> Only Face Verified
-                                            </h4>
-                                            <label class="switch" style="transform: scale(0.8);">
-                                                <input type="checkbox" id="toggleIncludeFace" checked>
-                                                <span class="slider"></span>
-                                            </label>
-                                        </div>
-                                        <div
-                                            style="max-height: 200px; overflow-y: auto; background: rgba(0,0,0,0.2); border-radius: 12px;">
-                                            <table>
-                                                <thead>
-                                                    <tr>
-                                                        <th>Student</th>
-                                                        <th>Reg No</th>
-                                                        <th>Time</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody id="faceOnlyTableBody"></tbody>
-                                            </table>
-                                        </div>
-                                    </div>
-
-                                    <!-- Only RFID Verified -->
-                                    <div>
-                                        <div
-                                            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                                            <h4
-                                                style="color: var(--secondary); margin: 0; display: flex; align-items: center; gap: 0.5rem;">
-                                                <span>💳</span> Only RFID Verified
-                                            </h4>
-                                            <label class="switch" style="transform: scale(0.8);">
-                                                <input type="checkbox" id="toggleIncludeRfid" checked>
-                                                <span class="slider"></span>
-                                            </label>
-                                        </div>
-                                        <div
-                                            style="max-height: 200px; overflow-y: auto; background: rgba(0,0,0,0.2); border-radius: 12px;">
-                                            <table>
-                                                <thead>
-                                                    <tr>
-                                                        <th>Student</th>
-                                                        <th>Reg No</th>
-                                                        <th>Time</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody id="rfidOnlyTableBody"></tbody>
-                                            </table>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Manual Version -->
-                            <div class="glass-card">
-                                <h3>Manual Attendance</h3>
-                                <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1.5rem;">Toggle
-                                    attendance manually for each student. This overrides automation.</p>
-                                <div style="max-height: 400px; overflow-y: auto;">
+                                <div
+                                    style="max-height: 200px; overflow-y: auto; background: rgba(0,0,0,0.2); border-radius: 12px;">
                                     <table>
                                         <thead>
                                             <tr>
-                                                <th>Student Details</th>
-                                                <th>Attendance</th>
+                                                <th>Student</th>
+                                                <th>Reg No</th>
+                                                <th>Time</th>
                                             </tr>
                                         </thead>
-                                        <tbody id="manualAttendanceTableBody"></tbody>
+                                        <tbody id="fullyVerifiedTableBody"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- Only Face Verified -->
+                            <div>
+                                <div
+                                    style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                                    <h4
+                                        style="color: var(--primary); margin: 0; display: flex; align-items: center; gap: 0.5rem;">
+                                        <span>👤</span> Only Face Verified
+                                    </h4>
+                                    <label class="switch" style="transform: scale(0.8);">
+                                        <input type="checkbox" id="toggleIncludeFace" checked>
+                                        <span class="slider"></span>
+                                    </label>
+                                </div>
+                                <div
+                                    style="max-height: 200px; overflow-y: auto; background: rgba(0,0,0,0.2); border-radius: 12px;">
+                                    <table>
+                                        <thead>
+                                            <tr>
+                                                <th>Student</th>
+                                                <th>Reg No</th>
+                                                <th>Time</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="faceOnlyTableBody"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- Only RFID Verified -->
+                            <div>
+                                <div
+                                    style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                                    <h4
+                                        style="color: var(--secondary); margin: 0; display: flex; align-items: center; gap: 0.5rem;">
+                                        <span>💳</span> Only RFID Verified
+                                    </h4>
+                                    <label class="switch" style="transform: scale(0.8);">
+                                        <input type="checkbox" id="toggleIncludeRfid" checked>
+                                        <span class="slider"></span>
+                                    </label>
+                                </div>
+                                <div
+                                    style="max-height: 200px; overflow-y: auto; background: rgba(0,0,0,0.2); border-radius: 12px;">
+                                    <table>
+                                        <thead>
+                                            <tr>
+                                                <th>Student</th>
+                                                <th>Reg No</th>
+                                                <th>Time</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="rfidOnlyTableBody"></tbody>
                                     </table>
                                 </div>
                             </div>
                         </div>
                     </div>
-                </div>
-            </div>
-        </div>
 
-        <!-- Student View -->
-        <div id="studentDashboard" class="hidden">
-            <h2 style="margin-bottom: 2rem;">My Attendance Overview</h2>
-
-            <div class="grid" style="grid-template-columns: 1fr 2fr;">
-                <!-- Overall percentage visualization -->
-                <div class="glass-card stat-card">
-                    <h3>Overall Attendance</h3>
-                    <div class="stat-val"><span id="attendancePercent">0</span>%</div>
-                    <canvas id="percentageChart"></canvas>
-                </div>
-
-                <!-- Subject-wise Table -->
-                <div class="glass-card">
-                    <h3>Subject-wise Attendance</h3>
-                    <div style="overflow-x: auto;">
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>Subject Name</th>
-                                    <th style="text-align: center;">Attendance</th>
-                                    <th style="text-align: center;">Action</th>
-                                </tr>
-                            </thead>
-                            <tbody id="studentSubjectTableBody">
-                                <!-- Subject rows loaded here -->
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Attendance History Modal (Hidden by default) -->
-            <div id="attendanceHistoryModal" class="hidden"
-                style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); z-index: 1000; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(10px);">
-                <div class="glass-card"
-                    style="max-width: 600px; width: 90%; max-height: 80vh; overflow-y: auto; position: relative;">
-                    <button onclick="closeHistoryModal()"
-                        style="position: absolute; top: 1rem; right: 1rem; background: none; border: none; color: var(--text-muted); font-size: 1.5rem; cursor: pointer;">&times;</button>
-                    <h3 id="historyModalTitle">Subject History</h3>
-                    <p id="historyModalStats" style="margin-bottom: 2rem; color: var(--text-muted);"></p>
-
-                    <div id="historyGrid"
-                        style="display: grid; grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); gap: 0.5rem;">
-                        <!-- Dates loaded here -->
+                    <!-- Manual Version -->
+                    <div class="glass-card">
+                        <h3>Manual Attendance</h3>
+                        <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1.5rem;">Toggle
+                            attendance manually for each student. This overrides automation.</p>
+                        <div style="max-height: 400px; overflow-y: auto;">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Student Details</th>
+                                        <th>Attendance</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="manualAttendanceTableBody"></tbody>
+                            </table>
+                        </div>
                     </div>
                 </div>
             </div>
         </div>
+    </div>
+
+    <!-- Student View -->
+    <div id="studentDashboard" class="hidden">
+        <h2 style="margin-bottom: 2rem;">My Attendance Overview</h2>
+
+        <div class="grid" style="grid-template-columns: 1fr 2fr;">
+            <!-- Overall percentage visualization -->
+            <div class="glass-card stat-card">
+                <h3>Overall Attendance</h3>
+                <div class="stat-val"><span id="attendancePercent">0</span>%</div>
+                <canvas id="percentageChart"></canvas>
+            </div>
+
+            <!-- Subject-wise Table -->
+            <div class="glass-card">
+                <h3>Subject-wise Attendance</h3>
+                <div style="overflow-x: auto;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Subject Name</th>
+                                <th style="text-align: center;">Attendance</th>
+                                <th style="text-align: center;">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="studentSubjectTableBody">
+                            <!-- Subject rows loaded here -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Attendance History Modal (Hidden by default) -->
+        <div id="attendanceHistoryModal" class="hidden"
+            style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); z-index: 1000; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(10px);">
+            <div class="glass-card"
+                style="max-width: 600px; width: 90%; max-height: 80vh; overflow-y: auto; position: relative;">
+                <button onclick="closeHistoryModal()"
+                    style="position: absolute; top: 1rem; right: 1rem; background: none; border: none; color: var(--text-muted); font-size: 1.5rem; cursor: pointer;">&times;</button>
+                <h3 id="historyModalTitle">Subject History</h3>
+                <p id="historyModalStats" style="margin-bottom: 2rem; color: var(--text-muted);"></p>
+
+                <div id="historyGrid"
+                    style="display: grid; grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); gap: 0.5rem;">
+                    <!-- Dates loaded here -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Student Attendance Log Modal -->
+        <div id="studentAttendanceLogModal" class="hidden"
+            style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 1001; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(12px);">
+            <div class="glass-card"
+                style="max-width: 750px; width: 95%; max-height: 85vh; overflow-y: auto; position: relative;">
+                <button onclick="closeStudentLogModal()"
+                    style="position: absolute; top: 1rem; right: 1rem; background: none; border: none; color: var(--text-muted); font-size: 1.5rem; cursor: pointer;">&times;</button>
+                <h3 id="studentLogModalTitle">Attendance Log</h3>
+                <p id="studentLogModalSubtitle"
+                    style="margin-bottom: 1.5rem; color: var(--text-muted); font-size: 0.85rem;"></p>
+                <div id="studentLogContent">
+                    <p style="color: var(--text-muted); text-align: center;">Loading...</p>
+                </div>
+            </div>
+        </div>
+    </div>
     </div>
 
     <script>
@@ -924,6 +1031,16 @@
         let userRole = localStorage.getItem('role');
         let activeSection = null;
         let selectedLoginRole = 'faculty';
+        let currentStudentsData = [];
+
+        function viewEmbedding(studentId) {
+            const student = currentStudentsData.find(s => s.id === studentId);
+            if (student && student.face_embedding) {
+                alert("Face Embedding Vector:\n\n" + student.face_embedding);
+            } else {
+                alert("No face embedding found.");
+            }
+        }
 
         // --- View Management ---
         function setLoginRole(role) {
@@ -947,7 +1064,7 @@
             document.getElementById(viewId).classList.remove('hidden');
             if (viewId !== 'loginView') {
                 document.getElementById('userInfo').classList.remove('hidden');
-                document.getElementById('userHandle').innerText = userRole.toUpperCase();
+                fetchUserProfile();
                 // Only faculty can forget/delete their account
                 const forgetBtn = document.getElementById('forgetAccountBtn');
                 if (userRole === 'faculty') {
@@ -960,11 +1077,47 @@
             }
         }
 
+        async function fetchUserProfile() {
+            if (!token) return;
+            try {
+                const res = await fetch(API_URL + '/user/me', { headers: { 'Authorization': `Bearer ${token}` } });
+                const data = await res.json();
+                if (res.ok) {
+                    const user = data.user;
+                    document.getElementById('headerName').innerText = user.name || 'Admin';
+                    document.getElementById('headerEmail').innerText = user.email;
+                    document.getElementById('headerRFID').innerText = user.rfid_id || user.reg_no || 'N/A';
+                }
+            } catch (err) { console.error("Profile fetch error", err); }
+        }
+
         function showSectionsList() {
-            document.getElementById('sectionsListView').classList.remove('hidden');
+            showFacultyView('classes');
+        }
+
+        function showFacultyView(view) {
+            document.getElementById('sectionsListView').classList.add('hidden');
+            document.getElementById('timetableView').classList.add('hidden');
+            document.getElementById('liveSessionTab').classList.add('hidden');
             document.getElementById('sectionToolsView').classList.add('hidden');
             document.getElementById('createSectionView').classList.add('hidden');
-            loadSections();
+
+            document.querySelectorAll('#facultyDashboard > nav .tab-btn').forEach(b => b.classList.remove('active'));
+
+            if (view === 'classes') {
+                document.getElementById('sectionsListView').classList.remove('hidden');
+                document.getElementById('tab-classes').classList.add('active');
+                loadSections();
+            } else if (view === 'timetable') {
+                document.getElementById('timetableView').classList.remove('hidden');
+                document.getElementById('tab-timetable').classList.add('active');
+                loadSectionsForTimetable();
+                loadTimetable();
+            } else if (view === 'live') {
+                document.getElementById('liveSessionTab').classList.remove('hidden');
+                document.getElementById('tab-liveGlobal').classList.add('active');
+                initLiveSession();
+            }
         }
 
         function showCreateSection() {
@@ -983,7 +1136,7 @@
         }
 
         function switchSectionTab(tab) {
-            ['attendanceListTab', 'studentsListTab', 'registerStudentTab', 'liveSessionTab'].forEach(id => {
+            ['attendanceListTab', 'studentsListTab', 'registerStudentTab'].forEach(id => {
                 document.getElementById(id).classList.add('hidden');
             });
             document.getElementById(tab + 'Tab').classList.remove('hidden');
@@ -993,7 +1146,6 @@
 
             if (tab === 'attendanceList') fetchAttendance(activeSection.id);
             if (tab === 'studentsList') fetchStudents(activeSection.id);
-            if (tab === 'liveSession') initLiveSession();
         }
 
         // --- Live Session & Manual Attendance ---
@@ -1006,17 +1158,41 @@
             statusText.innerText = text;
         }
 
-        function initLiveSession() {
+        let globalLiveSection = null;
+
+        async function initLiveSession() {
             if (liveWs) { try { liveWs.close(); } catch (e) { } }
 
+            // First, check what the current live section is based on timetable
+            try {
+                const res = await fetch(`${API_URL}/attendance/current_live_section`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                const data = await res.json();
+
+                if (!data.section_id) {
+                    document.getElementById('wsStatusText').innerText = "No class scheduled right now according to Timetable.";
+                    document.getElementById('wsDot').className = 'ws-dot disconnected';
+                    document.querySelector('#liveSessionTab .grid').classList.add('hidden');
+                    return;
+                }
+
+                globalLiveSection = data;
+                document.querySelector('#liveSessionTab .grid').classList.remove('hidden');
+                document.getElementById('wsStatusText').innerText = `Active Session: ${data.subject_name} (${data.section_code})`;
+            } catch (err) {
+                console.error("Error fetching live section", err);
+                return;
+            }
+
             const wsHost = (location.host && location.host !== '') ? location.host : '127.0.0.1:8000';
-            setWsStatus('connecting', 'Connecting to live feed...');
+            setWsStatus('connecting', `Connecting live feed for ${globalLiveSection.subject_name}...`);
 
             // Connect to Live Feed WebSocket
             liveWs = new WebSocket(`ws://${wsHost}/ws/live_attendance`);
 
             liveWs.onopen = () => {
-                setWsStatus('connected', 'Live feed connected — waiting for IoT events');
+                setWsStatus('connected', `Live feed connected — waiting for IoT events (${globalLiveSection.subject_name})`);
             };
 
             liveWs.onclose = () => {
@@ -1038,10 +1214,34 @@
             loadManualAttendanceList();
         }
 
+        let automationEnabled = true;
+
+        function toggleAutomation(enabled) {
+            automationEnabled = enabled;
+            const dot = document.getElementById('automationStatusDot');
+            const label = document.getElementById('automationLabel');
+            const banner = document.getElementById('automationPausedBanner');
+            if (enabled) {
+                dot.style.background = 'var(--success)';
+                dot.style.boxShadow = '0 0 10px var(--success)';
+                label.style.color = 'var(--success)';
+                label.innerText = 'Automation ON';
+                banner.classList.add('hidden');
+                fetchPendingRecords();
+            } else {
+                dot.style.background = 'var(--warning)';
+                dot.style.boxShadow = '0 0 10px var(--warning)';
+                label.style.color = 'var(--warning)';
+                label.innerText = 'Automation OFF';
+                banner.classList.remove('hidden');
+            }
+        }
+
         let toggleSkipList = new Set(); // To prevent race conditions in UI
         async function fetchPendingRecords() {
-            if (!activeSection) return;
-            const res = await fetch(`${API_URL}/attendance/pending/${activeSection.id}`, {
+            if (!globalLiveSection) return;
+            if (!automationEnabled) return; // Don't update display when automation is off
+            const res = await fetch(`${API_URL}/attendance/pending/${globalLiveSection.section_id}`, {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             const records = await res.json();
@@ -1057,7 +1257,7 @@
                 <tr>
                     <td>${r.student_name}</td>
                     <td>${r.reg_no}</td>
-                    <td style="font-size: 0.75rem;">${new Date(r.timestamp).toLocaleTimeString()}</td>
+                    <td style="font-size: 0.75rem;">${new Date(r.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })}</td>
                 </tr>
             `).join('') || '<tr><td colspan="3" style="text-align: center; color: var(--text-muted); font-size: 0.8rem;">No records</td></tr>';
 
@@ -1076,11 +1276,11 @@
         }
 
         async function loadManualAttendanceList() {
-            if (!activeSection) return;
+            if (!globalLiveSection) return;
 
             const [sRes, pRes] = await Promise.all([
-                fetch(`${API_URL}/students?section_id=${activeSection.id}`, { headers: { 'Authorization': `Bearer ${token}` } }),
-                fetch(`${API_URL}/attendance/pending/${activeSection.id}`, { headers: { 'Authorization': `Bearer ${token}` } })
+                fetch(`${API_URL}/students?section_id=${globalLiveSection.section_id}`, { headers: { 'Authorization': `Bearer ${token}` } }),
+                fetch(`${API_URL}/attendance/pending/${globalLiveSection.section_id}`, { headers: { 'Authorization': `Bearer ${token}` } })
             ]);
 
             const students = await sRes.json();
@@ -1109,7 +1309,7 @@
             try {
                 const fd = new FormData();
                 fd.append('student_id', studentId);
-                fd.append('section_id', activeSection.id);
+                fd.append('section_id', globalLiveSection.section_id);
                 fd.append('status', isChecked);
 
                 const res = await fetch(`${API_URL}/attendance/manual_toggle`, {
@@ -1135,6 +1335,7 @@
         }
 
         async function submitSessionAttendance() {
+            if (!globalLiveSection) return;
             if (!confirm("Are you sure you want to finalize and submit attendance for this session?")) return;
 
             const includedStatuses = [];
@@ -1143,17 +1344,268 @@
             if (document.getElementById('toggleIncludeRfid').checked) includedStatuses.push('Only RFID Verified');
             includedStatuses.push('Verified (Manual)'); // Always include manual
 
-            const res = await fetch(`${API_URL}/attendance/submit/${activeSection.id}?statuses=${encodeURIComponent(includedStatuses.join(','))}`, {
+            const res = await fetch(`${API_URL}/attendance/submit/${globalLiveSection.section_id}?statuses=${encodeURIComponent(includedStatuses.join(','))}`, {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}` }
             });
 
             if (res.ok) {
                 alert("Attendance submitted successfully!");
-                switchSectionTab('attendanceList');
+                document.querySelector('#liveSessionTab .grid').classList.add('hidden');
+                document.getElementById('wsStatusText').innerText = "Session Submitted.";
             } else {
                 const data = await res.json();
                 alert("Error: " + (data.detail || "Submission failed"));
+            }
+        }
+
+        // --- Timetable Management ---
+        let timeSlots = JSON.parse(localStorage.getItem('timeSlots')) || [
+            { id: 't1', label: "9:00 - 9:55", starth: 9 },
+            { id: 't2', label: "10:00 - 10:55", starth: 10 },
+            { id: 't3', label: "11:00 - 11:55", starth: 11 },
+            { id: 't4', label: "12:00 - 12:55", starth: 12 },
+            { id: 't5', label: "1:00 - 1:55", starth: 13 },
+            { id: 't6', label: "2:00 - 2:55", starth: 14 },
+            { id: 't7', label: "3:00 - 3:55", starth: 15 },
+            { id: 't8', label: "4:00 - 4:55", starth: 16 }
+        ];
+
+        async function loadSectionsForTimetable() {
+            const res = await fetch(API_URL + '/all_sections', { headers: { 'Authorization': `Bearer ${token}` } });
+            const sections = await res.json();
+            document.getElementById('ttSectionSelect').innerHTML = '<option value="">Select a Class...</option>' + sections.map(s => `
+                <option value="${s.id}">${s.name} (${s.section})</option>
+            `).join('');
+        }
+
+        async function loadTimetable() {
+            const res = await fetch(API_URL + '/timetable', { headers: { 'Authorization': `Bearer ${token}` } });
+            const timetable = await res.json();
+
+            // Generate Grid
+            const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+            let html = `
+            <style>
+                .tt-grid { width: 100%; border-collapse: separate; border-spacing: 2px; }
+                .tt-grid th { background: rgba(99, 102, 241, 0.1); color: var(--text-muted); padding: 0.8rem 0.5rem; text-align: center; font-size: 0.8rem; border-radius: 6px; font-weight: 600; }
+                .tt-grid td { background: rgba(0, 0, 0, 0.2); height: 80px; text-align: center; vertical-align: middle; border-radius: 6px; border: 1px solid rgba(255,255,255,0.05); position: relative;}
+                .tt-day { background: rgba(99, 102, 241, 0.1) !important; color: var(--primary); font-weight: 600; width: 100px; }
+                .tt-cell-filled { background: linear-gradient(135deg, rgba(99, 102, 241, 0.15), rgba(56, 189, 248, 0.1)); border: 1px solid var(--primary); cursor: pointer; transition: all 0.2s;}
+                .tt-cell-filled:hover { transform: scale(1.02); z-index: 10; box-shadow: 0 4px 12px rgba(99,102,241,0.2); }
+                .dl-btn { position: absolute; top: 4px; right: 4px; font-size: 0.7rem; background: rgba(239, 68, 68, 0.2); color: var(--danger); border: none; border-radius: 4px; cursor: pointer; display: none; padding: 2px 5px;}
+                .tt-cell-filled:hover .dl-btn { display: block; }
+            </style>
+            <table class="tt-grid">
+                <thead><tr><th>Day</th>`;
+
+            timeSlots.forEach(slot => { html += `<th>${slot.label}</th>`; });
+            html += `</tr></thead><tbody>`;
+
+            days.forEach(day => {
+                html += `<tr><td class="tt-day">${day}</td>`;
+
+                const dayEntries = timetable.filter(t => t.day_of_week === day);
+
+                timeSlots.forEach(slot => {
+                    const matchingEntry = dayEntries.find(t => {
+                        if (!t.start_time) return false;
+                        const hr = parseInt(t.start_time.split(":")[0], 10);
+                        return hr === slot.starth;
+                    });
+
+                    if (matchingEntry) {
+                        html += `
+                            <td class="tt-cell-filled">
+                                <button class="dl-btn" onclick="deleteTimetableEntry(${matchingEntry.id})">✖</button>
+                                <div style="font-weight: 600; font-size: 0.85rem; color: #fff;">${matchingEntry.subject_name}</div>
+                                <div style="font-size: 0.7rem; color: rgba(255,255,255,0.6);">${matchingEntry.section_code}</div>
+                                <div style="margin-top: 4px; display: flex; gap: 4px; justify-content: center;">
+                                    <button onclick="promptEditTime(${matchingEntry.id}, '${matchingEntry.start_time}', '${matchingEntry.end_time}')" 
+                                            style="background: none; border: none; cursor: pointer; font-size: 0.7rem; color: var(--primary);">✏️ Edit Time</button>
+                                </div>
+                            </td>
+                        `;
+                    } else {
+                        html += `<td></td>`;
+                    }
+                });
+
+                html += `</tr>`;
+            });
+
+            html += `</tbody></table>`;
+            document.getElementById('timetableGridContainer').innerHTML = html;
+        }
+
+        // Add event listener to form (setup once)
+        function initTimetableManagement() {
+            const form = document.getElementById('timetableForm');
+            if (form) {
+                form.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    const section_id = document.getElementById('ttSectionSelect').value;
+                    const day_of_week = document.getElementById('ttDaySelect').value;
+                    const start_time = document.getElementById('ttStartTime').value;
+                    const end_time = document.getElementById('ttEndTime').value;
+
+                    if (!section_id) { alert("Please select a class"); return; }
+
+                    const fd = new FormData();
+                    fd.append('section_id', section_id);
+                    fd.append('day_of_week', day_of_week);
+                    fd.append('start_time', start_time);
+                    fd.append('end_time', end_time);
+
+                    const res = await fetch(API_URL + '/timetable', {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${token}` },
+                        body: fd
+                    });
+                    if (res.ok) {
+                        alert("Timetable entry added!");
+                        form.reset();
+                        loadTimetable();
+                    } else {
+                        const data = await res.json();
+                        alert(data.detail || "Error adding entry");
+                    }
+                });
+            }
+        }
+
+        async function deleteTimetableEntry(id) {
+            if (!confirm("Delete this timetable entry?")) return;
+            const res = await fetch(API_URL + '/timetable/' + id, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (res.ok) {
+                loadTimetable();
+            } else {
+                alert("Failed to delete entry");
+            }
+        }
+
+        async function promptEditTime(id, currentStart, currentEnd) {
+            const newStart = prompt("Enter new Start Time (HH:MM):", currentStart);
+            if (newStart === null) return;
+            const newEnd = prompt("Enter new End Time (HH:MM):", currentEnd);
+            if (newEnd === null) return;
+
+            const fd = new FormData();
+            fd.append('start_time', newStart);
+            fd.append('end_time', newEnd);
+
+            const res = await fetch(`${API_URL}/timetable/${id}`, {
+                method: 'PUT',
+                headers: { 'Authorization': `Bearer ${token}` },
+                body: fd
+            });
+
+            if (res.ok) {
+                alert("Timetable updated!");
+                loadTimetable();
+            } else {
+                const data = await res.json();
+                alert(data.detail || "Update failed");
+            }
+        }
+
+        async function downloadTimetable() {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF('l', 'mm', 'a4');
+
+            const res = await fetch(API_URL + '/timetable', { headers: { 'Authorization': `Bearer ${token}` } });
+            const timetableRes = await res.json();
+
+            const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+            const tableHeaders = ['Day', ...timeSlots.map(s => s.label)];
+            const tableData = [];
+
+            days.forEach(day => {
+                const row = [day];
+                const dayEntries = timetableRes.filter(t => t.day_of_week === day);
+                timeSlots.forEach(slot => {
+                    const entry = dayEntries.find(t => {
+                        if (!t.start_time) return false;
+                        const hr = parseInt(t.start_time.split(":")[0], 10);
+                        return hr === slot.starth;
+                    });
+                    row.push(entry ? `${entry.subject_name}\n(${entry.section_code})` : '');
+                });
+                tableData.push(row);
+            });
+
+            doc.text(`${userRole.toUpperCase()} Timetable`, 14, 15);
+            doc.autoTable({
+                head: [tableHeaders],
+                body: tableData,
+                startY: 20,
+                theme: 'grid',
+                styles: { fontSize: 8, cellPadding: 2, halign: 'center' },
+                headStyles: { fillColor: [99, 102, 241], textColor: 255 }
+            });
+
+            doc.save("my_timetable.pdf");
+        }
+
+        function editTimeSlots() {
+            let updated = false;
+            // Iterate through existing slots
+            for (let i = 0; i < timeSlots.length; i++) {
+                const slot = timeSlots[i];
+                const newLabel = prompt(`Edit label for Column ${i + 1} (currently: ${slot.label}):\n(Leave blank to keep same, or type 'DELETE' to remove column)`, slot.label);
+
+                if (newLabel === 'DELETE') {
+                    timeSlots.splice(i, 1);
+                    i--;
+                    updated = true;
+                    continue;
+                }
+
+                if (newLabel !== null && newLabel !== "") {
+                    slot.label = newLabel;
+                    const newHr = prompt(`Matching Hour (24h format) for "${newLabel}":\n(Currently maps to hour: ${slot.starth}. Change this to match your start time.)`, slot.starth);
+                    if (newHr !== null) {
+                        slot.starth = parseInt(newHr, 10);
+                        updated = true;
+                    }
+                }
+            }
+
+            if (confirm("Would you like to ADD a new column?")) {
+                const label = prompt("Enter label for new column (e.g. 5:00 - 5:55):");
+                const hr = prompt("Enter Mapping Hour (24h format, e.g. 17 for 5:00 PM):");
+                if (label && hr) {
+                    timeSlots.push({ id: 't' + Date.now(), label: label, starth: parseInt(hr, 10) });
+                    updated = true;
+                }
+            }
+
+            if (updated) {
+                // Sort by start hour for a better grid layout
+                timeSlots.sort((a, b) => a.starth - b.starth);
+                localStorage.setItem('timeSlots', JSON.stringify(timeSlots));
+                loadTimetable();
+            }
+        }
+
+        function resetTimeSlots() {
+            if (confirm("Reset timetable columns to default (9 AM - 4 PM) settings?")) {
+                localStorage.removeItem('timeSlots');
+                timeSlots = [
+                    { id: 't1', label: "9:00 - 9:55", starth: 9 },
+                    { id: 't2', label: "10:00 - 10:55", starth: 10 },
+                    { id: 't3', label: "11:00 - 11:55", starth: 11 },
+                    { id: 't4', label: "12:00 - 12:55", starth: 12 },
+                    { id: 't5', label: "1:00 - 1:55", starth: 13 },
+                    { id: 't6', label: "2:00 - 2:55", starth: 14 },
+                    { id: 't7', label: "3:00 - 3:55", starth: 15 },
+                    { id: 't8', label: "4:00 - 4:55", starth: 16 }
+                ];
+                loadTimetable();
             }
         }
 
@@ -1197,8 +1649,16 @@
             if (isSignupMode) {
                 document.getElementById('usernameLabel').innerText = 'Email';
                 document.getElementById('username').placeholder = 'your@email.com';
+                document.getElementById('facultyNameGroup').classList.remove('hidden');
+                document.getElementById('facultyName').setAttribute('required', 'true');
+                document.getElementById('facultyRFIDGroup').classList.remove('hidden');
+                document.getElementById('facultyRfid').setAttribute('required', 'true');
             } else {
                 setLoginRole(selectedLoginRole);
+                document.getElementById('facultyNameGroup').classList.add('hidden');
+                document.getElementById('facultyName').removeAttribute('required');
+                document.getElementById('facultyRFIDGroup').classList.add('hidden');
+                document.getElementById('facultyRfid').removeAttribute('required');
             }
 
             document.getElementById('toggleText').innerHTML = isSignupMode ?
@@ -1211,8 +1671,10 @@
 
             if (isSignupMode) {
                 const formData = new FormData();
+                formData.append('name', document.getElementById('facultyName').value);
                 formData.append('email', document.getElementById('username').value);
                 formData.append('password', document.getElementById('password').value);
+                formData.append('rfid_id', document.getElementById('facultyRfid').value);
                 try {
                     const res = await fetch(API_URL + '/signup_faculty', { method: 'POST', body: formData });
                     const data = await res.json();
@@ -1234,7 +1696,7 @@
                     userRole = data.role;
                     localStorage.setItem('token', token);
                     localStorage.setItem('role', userRole);
-                    initApp();
+                    initApp(true);
                 } else showError(data.detail);
             } catch { showError('Server error'); }
         };
@@ -1406,10 +1868,10 @@
                                             <tr>
                                                 <td>${r.student_name}</td>
                                                 <td style="font-size: 0.8rem; color: var(--text-muted);">${r.reg_no || 'N/A'}</td>
-                                                <td style="font-size: 0.8rem;">${new Date(r.timestamp).toLocaleTimeString()}</td>
+                                                <td style="font-size: 0.8rem;">${new Date(r.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })}</td>
                                                 <td style="text-align: center;">${r.is_manual ? 'Manual' : (r.face_verified ? '✅' : '❌')}</td>
                                                 <td style="text-align: center;">${r.is_manual ? 'Manual' : (r.rfid_verified ? '✅' : '❌')}</td>
-                                                <td><span class="status-pill status-${r.status.toLowerCase().replace(' ', '')}" style="font-size: 0.7rem;">${r.status}</span></td>
+                                                <td><span class="status-pill status-${r.status.toLowerCase().replace(/ /g, '')}" style="font-size: 0.7rem;">${r.status}</span></td>
                                             </tr>
                                         `).join('')}
                                     </tbody>
@@ -1483,6 +1945,7 @@
         async function fetchStudents(sectionId) {
             const res = await fetch(API_URL + '/students?section_id=' + sectionId, { headers: { 'Authorization': `Bearer ${token}` } });
             const students = await res.json();
+            currentStudentsData = students;
             document.getElementById('studentsTableBody').innerHTML = students.map(s => `
                 <tr>
                     <td>${s.name}</td>
@@ -1497,14 +1960,76 @@
                         </div>
                     </td>
                     <td>
-                        <div style="display: flex; gap: 0.5rem;">
+                        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                            <button class="btn btn-outline" style="padding: 0.3rem 0.6rem; font-size: 0.75rem;" onclick="viewStudentAttendanceLog(${s.id}, '${s.name.replace(/'/g, '')}')">📋 View Log</button>
                             <button class="btn btn-outline" style="padding: 0.3rem 0.6rem; font-size: 0.75rem;" onclick='editStudent(${JSON.stringify(s)})'>✏️ Edit</button>
-                            ${s.photo_path ? `<button class="btn btn-outline" style="padding: 0.3rem 0.6rem; font-size: 0.75rem;" onclick="window.open('${API_URL}${s.photo_path}', '_blank')">🖼️ View</button>` : ''}
+                            ${s.face_embedding ? `<button class="btn btn-outline" style="padding: 0.3rem 0.6rem; font-size: 0.75rem;" onclick="viewEmbedding(${s.id})">👁️ Embedding</button>` : ''}
                             <button class="trash-btn" onclick="removeStudent(${s.id})">🗑️</button>
                         </div>
                     </td>
                 </tr>
             `).join('') || '<tr><td colspan="5">No students</td></tr>';
+        }
+
+        async function viewStudentAttendanceLog(studentId, studentName) {
+            const modal = document.getElementById('studentAttendanceLogModal');
+            const title = document.getElementById('studentLogModalTitle');
+            const subtitle = document.getElementById('studentLogModalSubtitle');
+            const content = document.getElementById('studentLogContent');
+
+            title.innerText = `📋 Attendance Log — ${studentName}`;
+            subtitle.innerText = 'Session-wise attendance history across all enrolled subjects.';
+            content.innerHTML = '<p style="color: var(--text-muted); text-align: center;">Loading...</p>';
+            modal.classList.remove('hidden');
+
+            try {
+                const res = await fetch(`${API_URL}/students/${studentId}/attendance_log`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                const subjects = await res.json();
+
+                if (!subjects.length) {
+                    content.innerHTML = '<p style="color: var(--text-muted); text-align: center;">No session records found.</p>';
+                    return;
+                }
+
+                content.innerHTML = subjects.map(subj => {
+                    const percent = subj.total > 0 ? Math.round((subj.present / subj.total) * 100) : 0;
+                    const pColor = percent >= 75 ? 'var(--success)' : 'var(--danger)';
+                    const rows = subj.sessions.length ? subj.sessions.map(sess => {
+                        const isPresent = sess.status === 'Present';
+                        return `<tr>
+                            <td>${new Date(sess.date + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</td>
+                            <td style="font-size: 0.8rem; color: var(--text-muted);">${sess.session_time}</td>
+                            <td style="font-size: 0.8rem; color: var(--text-muted);">${sess.subject_name}</td>
+                            <td><span class="status-pill" style="background: ${isPresent ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)'}; color: ${isPresent ? 'var(--success)' : 'var(--danger)'}; border: 1px solid ${isPresent ? 'var(--success)' : 'var(--danger)'};">${isPresent ? '✅ Present' : '❌ Absent'}</span></td>
+                        </tr>`;
+                    }).join('') : `<tr><td colspan="4" style="text-align:center; color:var(--text-muted);">No sessions recorded yet.</td></tr>`;
+
+                    return `
+                    <div style="margin-bottom: 2rem;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
+                            <div>
+                                <div style="font-weight: 700; font-size: 1rem;">${subj.subject_name} <span style="color: var(--text-muted); font-weight: 400; font-size: 0.85rem;">(${subj.section_code})</span></div>
+                                <div style="font-size: 0.8rem; color: var(--text-muted);">${subj.present}/${subj.total} sessions present</div>
+                            </div>
+                            <span style="font-size: 1.3rem; font-weight: 800; color: ${pColor};">${percent}%</span>
+                        </div>
+                        <div style="overflow-x:auto; border-radius: 10px; border: 1px solid var(--border);">
+                            <table style="margin: 0; width:100%;">
+                                <thead><tr><th>Date</th><th>Session Time</th><th>Subject</th><th>Status</th></tr></thead>
+                                <tbody>${rows}</tbody>
+                            </table>
+                        </div>
+                    </div>`;
+                }).join('<hr style="border-color: var(--border); margin: 1.5rem 0;">');
+            } catch (err) {
+                content.innerHTML = `<p style="color:var(--danger); text-align:center;">Failed to load attendance log.</p>`;
+            }
+        }
+
+        function closeStudentLogModal() {
+            document.getElementById('studentAttendanceLogModal').classList.add('hidden');
         }
 
         // --- Student Editing Logic ---
@@ -1730,8 +2255,8 @@
                     succEl.innerText = data.message;
                     succEl.classList.remove('hidden');
                     document.getElementById('registerForm').reset();
-                    resetCamera(); // Ensure camera is state-cleared
-                    stopCamera(); // Double check camera is OFF
+                    resetCamera(); // Ensure UI is cleared
+                    stopCamera(); // STOP CAMERA AFTER REGISTERING
                     setTimeout(() => { switchSectionTab('studentsList'); }, 1500);
                 } else {
                     let msg = data.detail;
@@ -1771,7 +2296,7 @@
             const rows = records.map(r => [
                 r.student_name,
                 r.reg_no || 'N/A',
-                new Date(r.timestamp).toLocaleString(),
+                new Date(r.timestamp).toLocaleString([], { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: true }),
                 r.face_verified ? "Yes" : "No",
                 r.rfid_verified ? "Yes" : "No",
                 r.status,
@@ -1854,10 +2379,22 @@
             });
         }
 
-        function initApp() {
-            if (!token) { showView('loginView'); return; }
-            if (userRole === 'faculty') { showView('facultyDashboard'); showSectionsList(); }
-            else { showView('studentDashboard'); fetchAttendance(); }
+        function initApp(isFreshLogin = false) {
+            // If it's a fresh login, go straight to dashboard
+            if (isFreshLogin && token) {
+                if (userRole === 'faculty') {
+                    showView('facultyDashboard');
+                    showSectionsList();
+                    initTimetableManagement();
+                } else {
+                    showView('studentDashboard');
+                    fetchAttendance();
+                }
+                return;
+            }
+
+            // Otherwise, always show login page first (clean start or page load)
+            showView('loginView');
         }
 
         initApp();

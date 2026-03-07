@@ -26,8 +26,8 @@ async def lifespan(app: FastAPI):
     # Create default faculty
     cursor.execute("SELECT id FROM faculty WHERE email = ?", ("faculty@school.com",))
     if not cursor.fetchone():
-        cursor.execute("INSERT INTO faculty (name, email, password_hash) VALUES (?, ?, ?)",
-                       ("Admin Faculty", "faculty@school.com", get_password_hash("password123")))
+        cursor.execute("INSERT INTO faculty (name, email, rfid_id, password_hash) VALUES (?, ?, ?, ?)",
+                       ("Admin Faculty", "faculty@school.com", "RFID_FAC_123", get_password_hash("password123")))
         conn.commit()
     conn.close()
     yield
@@ -78,6 +78,12 @@ async def get_current_user(token: str = Depends(oauth2_scheme)):
 
 # --- Endpoints ---
 
+@app.get("/user/me")
+async def get_me(current_user: dict = Depends(get_current_user)):
+    user = current_user["user"]
+    user.pop("password_hash", None)
+    return {"user": user, "role": current_user["role"]}
+
 @app.get("/")
 async def read_index():
     return FileResponse("index.html")
@@ -108,24 +114,25 @@ async def login(username: str = Form(...), password: str = Form(...)):
 
 @app.post("/signup_faculty")
 async def signup_faculty(
-    name: Optional[str] = Form(None),
+    name: str = Form(...),
     email: str = Form(...),
-    password: str = Form(...)
+    password: str = Form(...),
+    rfid_id: str = Form(...)
 ):
     conn = get_db_connection()
     cursor = conn.cursor()
     
     # Check if faculty already exists
-    cursor.execute("SELECT id FROM faculty WHERE email = ?", (email,))
+    cursor.execute("SELECT id FROM faculty WHERE email = ? OR rfid_id = ?", (email, rfid_id))
     if cursor.fetchone():
         conn.close()
-        raise HTTPException(status_code=400, detail="Email already registered")
+        raise HTTPException(status_code=400, detail="Email or RFID already registered")
     
     try:
         cursor.execute('''
-            INSERT INTO faculty (name, email, password_hash)
-            VALUES (?, ?, ?)
-        ''', (name, email, get_password_hash(password)))
+            INSERT INTO faculty (name, email, rfid_id, password_hash)
+            VALUES (?, ?, ?, ?)
+        ''', (name, email, rfid_id, get_password_hash(password)))
         conn.commit()
     except Exception as e:
         conn.close()
@@ -178,17 +185,11 @@ async def register_student(
         if existing_student:
             student_id = existing_student["id"]
         else:
-            # Save Cropped Face Photo Only
-            photo_filename = f"student_{reg_no}.jpg"
-            photo_path = os.path.join(UPLOAD_DIR, photo_filename)
-            with open(photo_path, "wb") as f:
-                f.write(cropped_face_bytes)
-
-            # Create new student
+            # Create new student with face embedding only
             cursor.execute('''
                 INSERT INTO students (name, reg_no, email, section, department, year, rfid_id, face_embedding, password_hash, photo_path)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (name, reg_no, email, meta["sname"], meta["dname"], year, rfid_id, json.dumps(embedding), get_password_hash(reg_no), f"/static/uploads/{photo_filename}"))
+            ''', (name, reg_no, email, meta["sname"], meta["dname"], year, rfid_id, json.dumps(embedding), get_password_hash(reg_no), None))
             student_id = cursor.lastrowid
         
         # Enroll in section
@@ -232,14 +233,9 @@ async def update_student(
             photo_bytes = await photo.read()
             embedding, cropped_face_bytes = get_face_embedding(photo_bytes)
             if embedding:
-                # Update photo and embedding
-                photo_filename = f"student_{reg_no}.jpg"
-                photo_path = os.path.join(UPLOAD_DIR, photo_filename)
-                with open(photo_path, "wb") as f:
-                    f.write(cropped_face_bytes)
-                
+                # Update embedding
                 update_fields.extend(["face_embedding = ?", "photo_path = ?"])
-                params.extend([json.dumps(embedding), f"/static/uploads/{photo_filename}"])
+                params.extend([json.dumps(embedding), None])
 
         params.append(student_id)
         cursor.execute(f"UPDATE students SET {', '.join(update_fields)} WHERE id = ?", tuple(params))
@@ -432,6 +428,32 @@ async def get_attendance(section_id: Optional[int] = None, current_user: dict = 
         conn.close()
         return {"records": records, "percentage": percentage, "subject_stats": subject_stats}
 
+@app.get("/attendance/current_live_section")
+async def get_current_live_section(current_user: dict = Depends(get_current_user)):
+    if current_user["role"] != "faculty":
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    faculty_id = current_user["user"]["id"]
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    now = datetime.now()
+    current_day = now.strftime("%A")
+    current_time = now.strftime("%H:%M")
+    
+    cursor.execute('''
+        SELECT t.section_id, s.name as subject_name, s.section as section_code
+        FROM timetable t
+        JOIN sections s ON t.section_id = s.id
+        WHERE t.faculty_id = ? AND t.day_of_week = ? AND ? BETWEEN t.start_time AND t.end_time
+    ''', (faculty_id, current_day, current_time))
+    active = cursor.fetchone()
+    conn.close()
+    
+    if not active:
+        return {"section_id": None}
+    return dict(active)
+
 @app.get("/attendance/pending/{section_id}")
 async def get_pending_attendance(section_id: int, current_user: dict = Depends(get_current_user)):
     if current_user["role"] != "faculty":
@@ -473,15 +495,49 @@ async def submit_attendance(section_id: int, statuses: Optional[str] = None, cur
         conn.close()
         raise HTTPException(status_code=403, detail="Section not found or access denied")
 
+    # Get subject name and current timetable session time
+    now = datetime.now()
+    current_day = now.strftime("%A")
+    current_time_str = now.strftime("%H:%M")
+    cursor.execute('''
+        SELECT s.name as subject_name, t.start_time, t.end_time
+        FROM sections s
+        LEFT JOIN timetable t ON t.section_id = s.id AND t.faculty_id = ? AND t.day_of_week = ?
+            AND ? BETWEEN t.start_time AND t.end_time
+        WHERE s.id = ?
+    ''', (faculty_id, current_day, current_time_str, section_id))
+    meta = cursor.fetchone()
+    subject_name = meta["subject_name"] if meta else None
+    if meta and meta["start_time"] and meta["end_time"]:
+        # Format as 12h AM/PM
+        def fmt_time(t):
+            try:
+                h, m = int(t.split(":")[0]), int(t.split(":")[1])
+                suffix = "AM" if h < 12 else "PM"
+                h12 = h if h <= 12 else h - 12
+                h12 = 12 if h12 == 0 else h12
+                return f"{h12}:{m:02d} {suffix}"
+            except:
+                return t
+        session_time = f"{fmt_time(meta['start_time'])} - {fmt_time(meta['end_time'])}"
+    else:
+        session_time = now.strftime("%I:%M %p")
+
     if statuses:
         status_list = [s.strip() for s in statuses.split(",")]
-        # Mark only requested ones as submitted
+        # Mark only requested ones as submitted, stamping subject_name and session_time
         placeholders = ",".join(["?" for _ in status_list])
-        cursor.execute(f"UPDATE attendance SET submitted = 1 WHERE section_id = ? AND submitted = 0 AND status IN ({placeholders})", (section_id, *status_list))
+        cursor.execute(
+            f"UPDATE attendance SET submitted = 1, subject_name = ?, session_time = ? WHERE section_id = ? AND submitted = 0 AND status IN ({placeholders})",
+            (subject_name, session_time, section_id, *status_list)
+        )
         # Clear the ones that were NOT submitted to start fresh session
         cursor.execute(f"DELETE FROM attendance WHERE section_id = ? AND submitted = 0 AND status NOT IN ({placeholders})", (section_id, *status_list))
     else:
-        cursor.execute("UPDATE attendance SET submitted = 1 WHERE section_id = ? AND submitted = 0", (section_id,))
+        cursor.execute(
+            "UPDATE attendance SET submitted = 1, subject_name = ?, session_time = ? WHERE section_id = ? AND submitted = 0",
+            (subject_name, session_time, section_id)
+        )
     
     conn.commit()
     conn.close()
@@ -534,7 +590,7 @@ async def get_students(section_id: Optional[int] = None, current_user: dict = De
     conn = get_db_connection()
     cursor = conn.cursor()
     query = '''
-        SELECT DISTINCT st.id, st.name, st.reg_no, st.email, st.section, st.department, st.year, st.rfid_id, st.photo_path,
+        SELECT DISTINCT st.id, st.name, st.reg_no, st.email, st.section, st.department, st.year, st.rfid_id, st.photo_path, st.face_embedding,
                (SELECT COUNT(DISTINCT date(timestamp)) FROM attendance WHERE section_id = s.id AND submitted = 1) as total_days,
                (SELECT COUNT(DISTINCT date(timestamp)) FROM attendance WHERE student_id = st.id AND section_id = s.id AND submitted = 1) as attended_days
         FROM students st
@@ -559,6 +615,66 @@ async def get_students(section_id: Optional[int] = None, current_user: dict = De
         
     conn.close()
     return students
+
+@app.get("/students/{student_id}/attendance_log")
+async def get_student_attendance_log(student_id: int, current_user: dict = Depends(get_current_user)):
+    if current_user["role"] != "faculty":
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    faculty_id = current_user["user"]["id"]
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    # Get all sections this student is enrolled in (owned by this faculty)
+    cursor.execute('''
+        SELECT s.id as section_id, s.name as subject_name, s.section as section_code
+        FROM enrollments e
+        JOIN sections s ON e.section_id = s.id
+        WHERE e.student_id = ? AND s.faculty_id = ?
+    ''', (student_id, faculty_id))
+    enrolled = cursor.fetchall()
+
+    result = []
+    for sec in enrolled:
+        sid = sec["section_id"]
+
+        # All sessions submitted for this section (unique session_time + date combos)
+        cursor.execute('''
+            SELECT DISTINCT date(timestamp) as session_date, session_time, subject_name
+            FROM attendance
+            WHERE section_id = ? AND submitted = 1
+            ORDER BY timestamp ASC
+        ''', (sid,))
+        all_sessions = cursor.fetchall()
+
+        # Dates student was present
+        cursor.execute('''
+            SELECT DISTINCT date(timestamp) as present_date
+            FROM attendance
+            WHERE student_id = ? AND section_id = ? AND submitted = 1
+        ''', (student_id, sid))
+        present_dates = set(r["present_date"] for r in cursor.fetchall())
+
+        sessions = []
+        for sess in all_sessions:
+            sessions.append({
+                "date": sess["session_date"],
+                "session_time": sess["session_time"] or "—",
+                "subject_name": sess["subject_name"] or sec["subject_name"],
+                "status": "Present" if sess["session_date"] in present_dates else "Absent"
+            })
+
+        result.append({
+            "section_id": sid,
+            "subject_name": sec["subject_name"],
+            "section_code": sec["section_code"],
+            "sessions": sessions,
+            "total": len(sessions),
+            "present": len(present_dates)
+        })
+
+    conn.close()
+    return result
 
 @app.delete("/students/{student_id}")
 async def delete_student(student_id: int, current_user: dict = Depends(get_current_user)):
@@ -635,11 +751,16 @@ async def toggle_manual_attendance(
             SELECT id FROM attendance 
             WHERE student_id = ? AND section_id = ? AND submitted = 0
         ''', (student_id, section_id))
-        if not cursor.fetchone():
+        record = cursor.fetchone()
+        if not record:
             cursor.execute('''
                 INSERT INTO attendance (student_id, section_id, timestamp, face_verified, rfid_verified, status, submitted, is_manual)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ''', (student_id, section_id, datetime.now(), True, True, "Verified (Manual)", 0, 1))
+        else:
+            cursor.execute('''
+                UPDATE attendance SET status = 'Verified (Manual)', is_manual = 1 WHERE id = ?
+            ''', (record['id'],))
     else:
         # Remove unsubmitted manual attendance for this session
         cursor.execute('''
@@ -650,6 +771,121 @@ async def toggle_manual_attendance(
     conn.commit()
     conn.close()
     return {"message": "Attendance updated"}
+
+# --- Timetable Endpoints ---
+
+@app.get("/timetable")
+async def get_timetable(current_user: dict = Depends(get_current_user)):
+    if current_user["role"] != "faculty":
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    faculty_id = current_user["user"]["id"]
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('''
+        SELECT t.id, t.day_of_week, t.start_time, t.end_time, s.name as subject_name, s.section as section_code
+        FROM timetable t
+        JOIN sections s ON t.section_id = s.id
+        WHERE t.faculty_id = ?
+        ORDER BY
+            CASE t.day_of_week
+                WHEN 'Monday' THEN 1
+                WHEN 'Tuesday' THEN 2
+                WHEN 'Wednesday' THEN 3
+                WHEN 'Thursday' THEN 4
+                WHEN 'Friday' THEN 5
+                WHEN 'Saturday' THEN 6
+                WHEN 'Sunday' THEN 7
+            END,
+            t.start_time
+    ''', (faculty_id,))
+    rows = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return rows
+
+@app.post("/timetable")
+async def create_timetable_entry(
+    section_id: int = Form(...),
+    day_of_week: str = Form(...),
+    start_time: str = Form(...),
+    end_time: str = Form(...),
+    current_user: dict = Depends(get_current_user)
+):
+    if current_user["role"] != "faculty":
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    faculty_id = current_user["user"]["id"]
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    # Verify section belongs to faculty
+    cursor.execute("SELECT id FROM sections WHERE id = ? AND faculty_id = ?", (section_id, faculty_id))
+    if not cursor.fetchone():
+        conn.close()
+        raise HTTPException(status_code=403, detail="Section not found or access denied")
+
+    try:
+        cursor.execute('''
+            INSERT INTO timetable (faculty_id, section_id, day_of_week, start_time, end_time)
+            VALUES (?, ?, ?, ?, ?)
+        ''', (faculty_id, section_id, day_of_week, start_time, end_time))
+        conn.commit()
+    except Exception as e:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"Failed to add timetable entry: {str(e)}")
+    
+    conn.close()
+    return {"message": "Timetable entry created"}
+
+@app.put("/timetable/{entry_id}")
+async def update_timetable_entry(
+    entry_id: int,
+    start_time: str = Form(...),
+    end_time: str = Form(...),
+    current_user: dict = Depends(get_current_user)
+):
+    if current_user["role"] != "faculty":
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    faculty_id = current_user["user"]["id"]
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    # Verify ownership
+    cursor.execute("SELECT id FROM timetable WHERE id = ? AND faculty_id = ?", (entry_id, faculty_id))
+    if not cursor.fetchone():
+        conn.close()
+        raise HTTPException(status_code=404, detail="Entry not found")
+
+    try:
+        cursor.execute("UPDATE timetable SET start_time = ?, end_time = ? WHERE id = ?", (start_time, end_time, entry_id))
+        conn.commit()
+    except Exception as e:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"Failed to update entry: {str(e)}")
+    
+    conn.close()
+    return {"message": "Timetable entry updated"}
+
+@app.delete("/timetable/{entry_id}")
+async def delete_timetable_entry(entry_id: int, current_user: dict = Depends(get_current_user)):
+    if current_user["role"] != "faculty":
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    faculty_id = current_user["user"]["id"]
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    # Verify ownership
+    cursor.execute("SELECT id FROM timetable WHERE id = ? AND faculty_id = ?", (entry_id, faculty_id))
+    if not cursor.fetchone():
+        conn.close()
+        raise HTTPException(status_code=404, detail="Entry not found")
+
+    cursor.execute("DELETE FROM timetable WHERE id = ?", (entry_id,))
+    conn.commit()
+    conn.close()
+    return {"message": "Timetable entry deleted"}
 
 # --- IoT WebSocket ---
 
@@ -662,11 +898,80 @@ async def iot_endpoint(websocket: WebSocket):
             data = await websocket.receive_text()
             payload = json.loads(data)
             
+            cursor = conn.cursor()
+            
+            # --- NEW SECURITY FEATURE: Faculty RFID Verification ---
+            msg_type = payload.get("type")
+            if msg_type == "faculty_verify":
+                rfid_id = payload.get("rfid_id")
+                
+                cursor.execute("SELECT * FROM faculty WHERE rfid_id = ?", (rfid_id,))
+                faculty = cursor.fetchone()
+                
+                if faculty:
+                    # Determine section from timetable based on current time
+                    now = datetime.now()
+                    current_day = now.strftime("%A")
+                    current_time = now.strftime("%H:%M")
+                    
+                    cursor.execute('''
+                        SELECT t.section_id FROM timetable t
+                        WHERE t.faculty_id = ? AND t.day_of_week = ? AND ? BETWEEN t.start_time AND t.end_time
+                    ''', (faculty["id"], current_day, current_time))
+                    active_schedule = cursor.fetchone()
+
+                    if active_schedule:
+                        await websocket.send_text(json.dumps({
+                            "type": "faculty_status",
+                            "verified": True,
+                            "faculty_name": faculty["name"],
+                            "faculty_rfid": faculty["rfid_id"]
+                        }))
+                    else:
+                        await websocket.send_text(json.dumps({
+                            "type": "faculty_status",
+                            "verified": False,
+                            "message": f"No class scheduled for {faculty['name']} now."
+                        }))
+                else:
+                    await websocket.send_text(json.dumps({
+                        "type": "faculty_status",
+                        "verified": False,
+                        "message": "Invalid Faculty RFID"
+                    }))
+                continue
+            # --------------------------------------------------------
+
             face_b64 = payload.get("face_image_base64")
             rfid_id = payload.get("rfid_id")
-            section_id = payload.get("section_id")
+            faculty_rfid = payload.get("faculty_rfid")
             
-            cursor = conn.cursor()
+            # Determine section from timetable based on current time
+            now = datetime.now()
+            current_day = now.strftime("%A")
+            current_time = now.strftime("%H:%M")
+            
+            cursor.execute('''
+                SELECT t.section_id FROM timetable t
+                JOIN faculty f ON t.faculty_id = f.id
+                WHERE f.rfid_id = ? AND t.day_of_week = ? AND ? BETWEEN t.start_time AND t.end_time
+            ''', (faculty_rfid, current_day, current_time))
+            active_schedule = cursor.fetchone()
+            
+            if not active_schedule:
+                # No class scheduled right now for this faculty at this time.
+                no_class_event = {
+                    "type": "no_match",
+                    "student_name": "No Class",
+                    "reg_no": "N/A",
+                    "status": "No scheduled class",
+                    "timestamp": datetime.now().isoformat()
+                }
+                await websocket.send_text(json.dumps(no_class_event))
+                continue
+                
+            section_id = active_schedule["section_id"]
+            
             student = None
             face_matches = False
             rfid_matches = False
@@ -732,11 +1037,49 @@ async def iot_endpoint(websocket: WebSocket):
                 else:
                     status_str = "Absent"
                 
-                # Insert as unsubmitted for faculty verification
+                # Upsert logic: collapse ALL existing pending rows for this student into one merged record
                 cursor.execute('''
-                    INSERT INTO attendance (student_id, section_id, timestamp, face_verified, rfid_verified, status, submitted)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                ''', (student["id"], section_id, datetime.now(), face_matches, rfid_matches, status_str, 0))
+                    SELECT id, face_verified, rfid_verified FROM attendance
+                    WHERE student_id = ? AND section_id = ? AND submitted = 0
+                    ORDER BY id ASC
+                ''', (student["id"], section_id))
+                existing_rows = cursor.fetchall()
+
+                if existing_rows:
+                    # Merge all existing rows + current scan into one record
+                    merged_face = face_matches
+                    merged_rfid = rfid_matches
+                    for row in existing_rows:
+                        merged_face = merged_face or bool(row["face_verified"])
+                        merged_rfid = merged_rfid or bool(row["rfid_verified"])
+
+                    if merged_face and merged_rfid:
+                        merged_status = "Fully Verified"
+                    elif merged_face:
+                        merged_status = "Only Face Verified"
+                    elif merged_rfid:
+                        merged_status = "Only RFID Verified"
+                    else:
+                        merged_status = "Absent"
+
+                    # Keep only the first record, delete duplicates
+                    keep_id = existing_rows[0]["id"]
+                    if len(existing_rows) > 1:
+                        extra_ids = [r["id"] for r in existing_rows[1:]]
+                        cursor.execute(f"DELETE FROM attendance WHERE id IN ({','.join('?' for _ in extra_ids)})", extra_ids)
+
+                    cursor.execute('''
+                        UPDATE attendance
+                        SET face_verified = ?, rfid_verified = ?, status = ?, timestamp = ?
+                        WHERE id = ?
+                    ''', (merged_face, merged_rfid, merged_status, datetime.now(), keep_id))
+                    status_str = merged_status
+                else:
+                    # Insert fresh record
+                    cursor.execute('''
+                        INSERT INTO attendance (student_id, section_id, timestamp, face_verified, rfid_verified, status, submitted)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ''', (student["id"], section_id, datetime.now(), face_matches, rfid_matches, status_str, 0))
                 conn.commit()
 
                 detection_event = {

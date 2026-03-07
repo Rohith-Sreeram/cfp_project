@@ -7,38 +7,50 @@ import time
 import os
 import math
 
-async def run_simulator(section_id=None):
+async def run_simulator():
     uri = "ws://localhost:8000/ws/iot"
-
-    if section_id is None:
-        try:
-            section_id = int(input("Enter Section ID to simulate attendance for (default: 1): ").strip() or "1")
-        except ValueError:
-            section_id = 1
 
     # Simulated RFID Database (Mapping to registered students)
     DECLARED_RFIDS = ["RFID_99230040389", "RFID_9923005130", "RFID_1", "RFID_2", "RFID_3"]
-
-    # Initialize Camera
-    cap = cv2.VideoCapture(0)
-    if not cap.isOpened():
-        print("Error: Could not open webcam.")
-        return
-
-    print(f"\n--- MULTI-MODAL BIOMETRIC SIMULATOR (Section: {section_id}) ---")
-    print(f"Connecting to: {uri}")
-    print(f"Controls:")
-    print(f" [S] or [SPACE] : SCAN BOTH (Face + RFID) -> Fully Verified")
-    print(f" [F]           : SCAN FACE ONLY      -> Only Face Verified")
-    print(f" [R]           : SCAN RFID ONLY      -> Only RFID Verified")
-    print(f" [Q]           : QUIT\n")
 
     try:
         async with websockets.connect(uri) as websocket:
             print("Connected to server!")
 
+            # --- STEP 1: Faculty Verification ---
+            print("\n" + "="*40)
+            fac_rfid = input("Enter Faculty RFID for verification: ").strip()
+            if not fac_rfid:
+                print("RFID required. Exiting.")
+                return
+
+            await websocket.send(json.dumps({
+                "type": "faculty_verify",
+                "rfid_id": fac_rfid
+            }))
+
+            # Wait for verification result
+            resp_str = await websocket.recv()
+            resp = json.loads(resp_str)
+            
+            if resp.get("type") == "faculty_status" and resp.get("verified"):
+                print(f"✅ VERIFIED: Welcome {resp.get('faculty_name')}")
+                is_faculty_verified = True
+                faculty_name = resp.get("faculty_name")
+                faculty_rfid = resp.get("faculty_rfid")
+            else:
+                print(f"❌ DENIED: {resp.get('message', 'Unknown error')}")
+                return
+            print("="*40 + "\n")
+
+            # --- STEP 2: Start Camera & Main Loop ---
+            cap = cv2.VideoCapture(0)
+            if not cap.isOpened():
+                print("Error: Could not open webcam.")
+                return
+
             is_scanning = False
-            feedback_msg = "READY"
+            feedback_msg = "SCAN READY"
             feedback_color = (16, 185, 129)
             feedback_timer = 0
 
@@ -46,23 +58,41 @@ async def run_simulator(section_id=None):
 
             async def receive_responses():
                 """Background task to print server responses."""
-                nonlocal feedback_msg, feedback_color, feedback_timer
+                nonlocal feedback_msg, feedback_color, feedback_timer, \
+                         is_faculty_verified, faculty_name, faculty_rfid
                 try:
                     async for message in websocket:
                         try:
                             resp = json.loads(message)
                             msg_type = resp.get("type", "")
-                            student_name = resp.get("student_name", "Unknown")
-                            match_status = resp.get("status", "")
-                            if msg_type == "detection":
+                            
+                            if msg_type == "faculty_status":
+                                if resp.get("verified"):
+                                    print(f"[SERVER] ✅ Faculty Verified: {resp.get('faculty_name')}")
+                                    is_faculty_verified = True
+                                    faculty_name = resp.get("faculty_name")
+                                    # Store verified RFID for attendance session
+                                    faculty_rfid = resp.get("faculty_rfid")
+                                    feedback_msg = "FACULTY VERIFIED"
+                                    feedback_color = (16, 185, 129)
+                                else:
+                                    print(f"[SERVER] ❌ Faculty verification failed: {resp.get('message')}")
+                                    feedback_msg = "INVALID FACULTY CARD"
+                                    feedback_color = (0, 0, 200)
+                                feedback_timer = time.time() + 3.0
+
+                            elif msg_type == "detection":
+                                student_name = resp.get("student_name", "Unknown")
+                                match_status = resp.get("status", "")
                                 print(f"[SERVER] ✅ Detected: {student_name} | Status: {match_status}")
                                 feedback_msg = f"MATCH: {student_name}"
                                 feedback_color = (16, 185, 129)  # Green
+                                feedback_timer = time.time() + 2.5
                             elif msg_type == "no_match":
                                 print(f"[SERVER] ❌ No Match Found")
                                 feedback_msg = "NO MATCH FOUND"
                                 feedback_color = (0, 0, 200)  # Red
-                            feedback_timer = time.time() + 2.5
+                                feedback_timer = time.time() + 2.5
                         except Exception as e:
                             print(f"[RECV ERROR] {e}")
                 except Exception:
@@ -83,15 +113,25 @@ async def run_simulator(section_id=None):
                 # --- MODERN AI UI OVERLAY ---
                 # Header Bar
                 cv2.rectangle(frame, (0, 0), (w, 70), (45, 45, 45), -1)
-                cv2.putText(frame, f"HYBRID BIOMETRIC NODE  [Section: {section_id}]", (20, 45),
-                            cv2.FONT_HERSHEY_DUPLEX, 0.75, (255, 255, 255), 2)
+                header_text = f"HYBRID BIOMETRIC NODE"
+                if is_faculty_verified:
+                    header_text += f" | ACTIVE: {faculty_name}"
+                else:
+                    header_text += " | LOCKED (Scan Faculty RFID)"
+                
+                cv2.putText(frame, header_text, (20, 45),
+                            cv2.FONT_HERSHEY_DUPLEX, 0.7, (255, 255, 255), 2)
 
                 # Dynamic Scanner Box
                 box_size = 280
                 tl = (w//2 - box_size//2, h//2 - box_size//2)
                 br = (w//2 + box_size//2, h//2 + box_size//2)
 
-                color = (99, 102, 241) if not is_scanning else (168, 85, 247)
+                if not is_faculty_verified:
+                    color = (0, 165, 255) # Orange/Lock color
+                else:
+                    color = (99, 102, 241) if not is_scanning else (168, 85, 247)
+                    
                 cv2.rectangle(frame, tl, br, color, 1)
 
                 # Corner accents
@@ -109,12 +149,18 @@ async def run_simulator(section_id=None):
                 # Info Panel
                 cv2.rectangle(frame, (0, h-80), (w, h), (20, 20, 20), -1)
                 current_color = feedback_color if time.time() <= feedback_timer else (180, 180, 180)
-                display_msg = "SCAN READY" if time.time() > feedback_timer else feedback_msg
+                
+                if not is_faculty_verified:
+                    display_msg = "ATTENDANCE LOCKED" if time.time() > feedback_timer else feedback_msg
+                    controls_text = "[SPACE] SCAN FACULTY RFID"
+                else:
+                    display_msg = "SCAN READY" if time.time() > feedback_timer else feedback_msg
+                    controls_text = "[S/Space] BOTH | [F] FACE | [R] RFID"
 
                 cv2.putText(frame, f"STATUS: {display_msg}", (30, h-45),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, current_color, 2)
-                cv2.putText(frame, "[S/Space] BOTH | [F] FACE | [R] RFID", (w - 380, h-45),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (180, 180, 180), 1)
+                cv2.putText(frame, controls_text, (w - 420, h-45),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255) if not is_faculty_verified else (180, 180, 180), 1)
 
                 # Show frame
                 cv2.imshow("Multi-Modal Attendance Simulator", frame)
@@ -123,47 +169,61 @@ async def run_simulator(section_id=None):
                 if key == ord('q'):
                     break
 
-                payload = {"section_id": section_id}
+                payload = {} # No longer need faculty_email in payload by default
                 trigger_send = False
 
-                # --- KEY: Build payload before setting is_scanning ---
+                # Student Scanning Logic
+                if faculty_rfid:
+                    payload["faculty_rfid"] = faculty_rfid
+
                 if key in [ord('s'), ord(' ')] and not is_scanning:
                     # BOTH Face + RFID
-                    is_scanning = True
-                    feedback_msg = "SCANNING FACE + RFID..."
-                    feedback_color = (168, 85, 247)
-                    feedback_timer = time.time() + 0.5
-                    _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
-                    payload["face_image_base64"] = base64.b64encode(buffer).decode('utf-8')
-                    payload["rfid_id"] = random.choice(DECLARED_RFIDS)
-                    trigger_send = True
+                    print("\n--- INITIATING FULL SCAN ---")
+                    student_rfid = input("Please scan student RFID (enter card number): ").strip()
+                    if student_rfid:
+                        is_scanning = True
+                        feedback_msg = "VERIFYING STUDENT..."
+                        feedback_color = (168, 85, 247)
+                        feedback_timer = time.time() + 1.0
+                        _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+                        payload["face_image_base64"] = base64.b64encode(buffer).decode('utf-8')
+                        payload["rfid_id"] = student_rfid
+                        trigger_send = True
+                    else:
+                        print("Scan cancelled.")
 
                 elif key == ord('f') and not is_scanning:
                     # FACE ONLY
                     is_scanning = True
                     feedback_msg = "CAPTURING FACE..."
                     feedback_color = (99, 102, 241)
-                    feedback_timer = time.time() + 0.5
+                    feedback_timer = time.time() + 1.0
                     _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
                     payload["face_image_base64"] = base64.b64encode(buffer).decode('utf-8')
                     trigger_send = True
 
                 elif key == ord('r') and not is_scanning:
                     # RFID ONLY
-                    is_scanning = True
-                    feedback_msg = "READING RFID..."
-                    feedback_color = (168, 85, 247)
-                    feedback_timer = time.time() + 0.5
-                    payload["rfid_id"] = random.choice(DECLARED_RFIDS)
-                    trigger_send = True
+                    print("\n--- INITIATING RFID SCAN ---")
+                    student_rfid = input("Please scan student RFID (enter card number): ").strip()
+                    if student_rfid:
+                        is_scanning = True
+                        feedback_msg = "READING RFID..."
+                        feedback_color = (168, 85, 247)
+                        feedback_timer = time.time() + 1.0
+                        payload["rfid_id"] = student_rfid
+                        trigger_send = True
+                    else:
+                        print("Scan cancelled.")
 
                 if trigger_send:
                     try:
                         await websocket.send(json.dumps(payload))
                         print(f"[SENT] Payload keys: {list(payload.keys())}")
-                        feedback_msg = "SENT — Awaiting server response..."
-                        feedback_color = (245, 158, 11)
-                        feedback_timer = time.time() + 2.0
+                        if is_faculty_verified:
+                            feedback_msg = "SENT — Awaiting server response..."
+                            feedback_color = (245, 158, 11)
+                            feedback_timer = time.time() + 2.0
                     except Exception as e:
                         print(f"Transmission error: {e}")
                         feedback_msg = "ERROR: LINK FAILED"

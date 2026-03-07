@@ -56,9 +56,11 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT,
             email TEXT UNIQUE,
+            rfid_id TEXT UNIQUE,
             password_hash TEXT
         )
     ''')
+    ensure_column(cursor, "faculty", "rfid_id", "TEXT")
     
     # Departments Table
     cursor.execute('''
@@ -109,6 +111,22 @@ def init_db():
     ensure_column(cursor, "attendance", "section_id", "INTEGER")
     ensure_column(cursor, "attendance", "submitted", "BOOLEAN DEFAULT 0")
     ensure_column(cursor, "attendance", "is_manual", "BOOLEAN DEFAULT 0")
+    ensure_column(cursor, "attendance", "subject_name", "TEXT")
+    ensure_column(cursor, "attendance", "session_time", "TEXT")
+    
+    # Timetable Table (Global level for faculty)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS timetable (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            faculty_id INTEGER,
+            section_id INTEGER,
+            day_of_week TEXT,
+            start_time TEXT,
+            end_time TEXT,
+            FOREIGN KEY (faculty_id) REFERENCES faculty (id),
+            FOREIGN KEY (section_id) REFERENCES sections (id)
+        )
+    ''')
     
     conn.commit()
     conn.close()
