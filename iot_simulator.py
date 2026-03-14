@@ -16,31 +16,12 @@ async def run_simulator():
     try:
         async with websockets.connect(uri) as websocket:
             print("Connected to server!")
-
-            # --- STEP 1: Faculty Verification ---
-            print("\n" + "="*40)
-            fac_rfid = input("Enter Faculty RFID for verification: ").strip()
-            if not fac_rfid:
-                print("RFID required. Exiting.")
-                return
-
-            await websocket.send(json.dumps({
-                "type": "faculty_verify",
-                "rfid_id": fac_rfid
-            }))
-
-            # Wait for verification result
-            resp_str = await websocket.recv()
-            resp = json.loads(resp_str)
+            is_faculty_verified = False
+            faculty_name = "Unknown"
+            faculty_rfid = None
             
-            if resp.get("type") == "faculty_status" and resp.get("verified"):
-                print(f"✅ VERIFIED: Welcome {resp.get('faculty_name')}")
-                is_faculty_verified = True
-                faculty_name = resp.get("faculty_name")
-                faculty_rfid = resp.get("faculty_rfid")
-            else:
-                print(f"❌ DENIED: {resp.get('message', 'Unknown error')}")
-                return
+            print("\n" + "="*40)
+            print("INITIALIZING CAMERA... Press SPACE in the video window to scan Faculty RFID.")
             print("="*40 + "\n")
 
             # --- STEP 2: Start Camera & Main Loop ---
@@ -76,10 +57,14 @@ async def run_simulator():
                                     feedback_msg = "FACULTY VERIFIED"
                                     feedback_color = (16, 185, 129)
                                 else:
-                                    print(f"[SERVER] ❌ Faculty verification failed: {resp.get('message')}")
-                                    feedback_msg = "INVALID FACULTY CARD"
+                                    msg = resp.get('message', 'INVALID FACULTY CARD')
+                                    print(f"[SERVER] ❌ Faculty verification failed: {msg}")
+                                    feedback_msg = msg.upper()[:30] # Fits in UI box
                                     feedback_color = (0, 0, 200)
-                                feedback_timer = time.time() + 3.0
+                                    is_faculty_verified = False
+                                    faculty_name = "Unknown"
+                                    faculty_rfid = None
+                                feedback_timer = time.time() + 4.0
 
                             elif msg_type == "detection":
                                 student_name = resp.get("student_name", "Unknown")
@@ -177,20 +162,34 @@ async def run_simulator():
                     payload["faculty_rfid"] = faculty_rfid
 
                 if key in [ord('s'), ord(' ')] and not is_scanning:
-                    # BOTH Face + RFID
-                    print("\n--- INITIATING FULL SCAN ---")
-                    student_rfid = input("Please scan student RFID (enter card number): ").strip()
-                    if student_rfid:
-                        is_scanning = True
-                        feedback_msg = "VERIFYING STUDENT..."
-                        feedback_color = (168, 85, 247)
-                        feedback_timer = time.time() + 1.0
-                        _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
-                        payload["face_image_base64"] = base64.b64encode(buffer).decode('utf-8')
-                        payload["rfid_id"] = student_rfid
-                        trigger_send = True
+                    if not is_faculty_verified:
+                        print("\n--- INITIATING FACULTY SCAN ---")
+                        fac_rfid_in = input("Please sweep Faculty RFID: ").strip()
+                        if fac_rfid_in:
+                            is_scanning = True
+                            feedback_msg = "VERIFYING FACULTY..."
+                            feedback_color = (168, 85, 247)
+                            feedback_timer = time.time() + 1.0
+                            payload["type"] = "faculty_verify"
+                            payload["rfid_id"] = fac_rfid_in
+                            trigger_send = True
+                        else:
+                            print("Scan cancelled.")
                     else:
-                        print("Scan cancelled.")
+                        # BOTH Face + RFID
+                        print("\n--- INITIATING FULL SCAN ---")
+                        student_rfid = input("Please scan student RFID (enter card number): ").strip()
+                        if student_rfid:
+                            is_scanning = True
+                            feedback_msg = "VERIFYING STUDENT..."
+                            feedback_color = (168, 85, 247)
+                            feedback_timer = time.time() + 1.0
+                            _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+                            payload["face_image_base64"] = base64.b64encode(buffer).decode('utf-8')
+                            payload["rfid_id"] = student_rfid
+                            trigger_send = True
+                        else:
+                            print("Scan cancelled.")
 
                 elif key == ord('f') and not is_scanning:
                     # FACE ONLY

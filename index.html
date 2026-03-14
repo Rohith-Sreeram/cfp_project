@@ -1023,6 +1023,37 @@
             </div>
         </div>
     </div>
+    <!-- Edit Time Slots Modal -->
+    <div id="editTimeSlotsModal" class="hidden"
+        style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 1005; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(12px);">
+        <div class="glass-card"
+            style="max-width: 650px; width: 95%; max-height: 85vh; overflow-y: auto; position: relative;">
+            <button onclick="closeEditTimeSlotsModal()"
+                style="position: absolute; top: 1rem; right: 1rem; background: none; border: none; color: var(--text-muted); font-size: 1.5rem; cursor: pointer;">&times;</button>
+            <h3 style="margin-top: 0;">Customize Timetable Headers</h3>
+            <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1.5rem;">Edit existing durations or
+                append a new class. They will be sorted automatically.</p>
+
+            <div id="timeSlotsList" style="display: flex; flex-direction: column; gap: 0.8rem; margin-bottom: 2.5rem;">
+                <!-- Time slots dynamically injected here -->
+            </div>
+
+            <div style="border-top: 1px solid var(--border); padding-top: 1.5rem;">
+                <h4 style="margin-top: 0; color: var(--primary);">Add New Class Duration</h4>
+                <form id="addTimeSlotForm" style="display: flex; gap: 1rem; flex-wrap: wrap; align-items: end;">
+                    <div class="form-group" style="flex: 2; margin-bottom: 0;">
+                        <label>Duration Label (e.g. 5:00 - 5:55)</label>
+                        <input type="text" id="newSlotLabel" required>
+                    </div>
+                    <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                        <label>Start Hour (24h format)</label>
+                        <input type="number" id="newSlotHour" min="0" max="23" placeholder="e.g. 17" required>
+                    </div>
+                    <button type="submit" class="btn" style="background: var(--success);">Append Class</button>
+                </form>
+            </div>
+        </div>
+    </div>
     </div>
 
     <script>
@@ -1552,44 +1583,77 @@
         }
 
         function editTimeSlots() {
-            let updated = false;
-            // Iterate through existing slots
-            for (let i = 0; i < timeSlots.length; i++) {
-                const slot = timeSlots[i];
-                const newLabel = prompt(`Edit label for Column ${i + 1} (currently: ${slot.label}):\n(Leave blank to keep same, or type 'DELETE' to remove column)`, slot.label);
+            document.getElementById('editTimeSlotsModal').classList.remove('hidden');
+            renderTimeSlotsModal();
+        }
 
-                if (newLabel === 'DELETE') {
-                    timeSlots.splice(i, 1);
-                    i--;
-                    updated = true;
-                    continue;
-                }
+        function closeEditTimeSlotsModal() {
+            document.getElementById('editTimeSlotsModal').classList.add('hidden');
+        }
 
-                if (newLabel !== null && newLabel !== "") {
-                    slot.label = newLabel;
-                    const newHr = prompt(`Matching Hour (24h format) for "${newLabel}":\n(Currently maps to hour: ${slot.starth}. Change this to match your start time.)`, slot.starth);
-                    if (newHr !== null) {
-                        slot.starth = parseInt(newHr, 10);
-                        updated = true;
-                    }
-                }
+        function renderTimeSlotsModal() {
+            const list = document.getElementById('timeSlotsList');
+            if (timeSlots.length === 0) {
+                list.innerHTML = '<p style="color: var(--text-muted); text-align: center;">No custom times defined.</p>';
+                return;
             }
 
-            if (confirm("Would you like to ADD a new column?")) {
-                const label = prompt("Enter label for new column (e.g. 5:00 - 5:55):");
-                const hr = prompt("Enter Mapping Hour (24h format, e.g. 17 for 5:00 PM):");
-                if (label && hr) {
-                    timeSlots.push({ id: 't' + Date.now(), label: label, starth: parseInt(hr, 10) });
-                    updated = true;
-                }
-            }
+            list.innerHTML = timeSlots.map((slot, index) => `
+                <div style="display: flex; gap: 1rem; align-items: center; background: rgba(0,0,0,0.2); padding: 0.5rem 1rem; border-radius: 12px; border: 1px solid var(--border);">
+                    <div style="flex: 2;">
+                        <input type="text" id="ts_label_${index}" value="${slot.label}" style="width: 100%; padding: 0.4rem; font-size: 0.9rem;" placeholder="Label">
+                    </div>
+                    <div style="flex: 1;">
+                        <input type="number" id="ts_hour_${index}" value="${slot.starth}" min="0" max="23" style="width: 100%; padding: 0.4rem; font-size: 0.9rem;" placeholder="Start Hr (24h)">
+                    </div>
+                    <div style="display: flex; gap: 0.5rem;">
+                        <button class="btn btn-outline" style="padding: 0.4rem; font-size: 0.8rem;" onclick="updateTimeSlot(${index})">Update</button>
+                        <button class="trash-btn" style="padding: 0.4rem 0.6rem;" onclick="deleteTimeSlotRow(${index})">🗑️</button>
+                    </div>
+                </div>
+            `).join('');
+        }
 
-            if (updated) {
-                // Sort by start hour for a better grid layout
-                timeSlots.sort((a, b) => a.starth - b.starth);
+        function updateTimeSlot(index) {
+            const labelInput = document.getElementById(`ts_label_${index}`).value;
+            const hourInput = document.getElementById(`ts_hour_${index}`).value;
+
+            if (!labelInput) { alert("Label cannot be empty."); return; }
+            if (hourInput === '') { alert("Start hour cannot be empty."); return; }
+
+            timeSlots[index].label = labelInput;
+            timeSlots[index].starth = parseInt(hourInput, 10);
+            timeSlots.sort((a, b) => a.starth - b.starth);
+            localStorage.setItem('timeSlots', JSON.stringify(timeSlots));
+            loadTimetable();
+            renderTimeSlotsModal();
+        }
+
+        function deleteTimeSlotRow(index) {
+            if (confirm(`Remove the class duration "${timeSlots[index].label}"?`)) {
+                timeSlots.splice(index, 1);
                 localStorage.setItem('timeSlots', JSON.stringify(timeSlots));
                 loadTimetable();
+                renderTimeSlotsModal();
             }
+        }
+
+        // Initialize listener when script compiles
+        const addTimeSlotForm = document.getElementById('addTimeSlotForm');
+        if (addTimeSlotForm) {
+            addTimeSlotForm.onsubmit = (e) => {
+                e.preventDefault();
+                const label = document.getElementById('newSlotLabel').value;
+                const hour = parseInt(document.getElementById('newSlotHour').value, 10);
+
+                timeSlots.push({ id: 't' + Date.now(), label: label, starth: hour });
+                timeSlots.sort((a, b) => a.starth - b.starth);
+                localStorage.setItem('timeSlots', JSON.stringify(timeSlots));
+
+                e.target.reset();
+                loadTimetable();
+                renderTimeSlotsModal();
+            };
         }
 
         function resetTimeSlots() {
@@ -2255,7 +2319,16 @@
                     succEl.innerText = data.message;
                     succEl.classList.remove('hidden');
                     document.getElementById('registerForm').reset();
-                    resetCamera(); // Ensure UI is cleared
+
+                    // Ensure UI is cleared and reset to initial state
+                    capturedBlob = null;
+                    document.getElementById('capturePreview').classList.add('hidden');
+                    document.getElementById('regVideo').classList.remove('hidden');
+                    document.getElementById('faceOverlay').classList.remove('hidden');
+                    document.getElementById('retakeBtn').classList.add('hidden');
+                    document.getElementById('captureOverlay').classList.remove('hidden');
+                    document.getElementById('cameraControls').classList.add('hidden');
+
                     stopCamera(); // STOP CAMERA AFTER REGISTERING
                     setTimeout(() => { switchSectionTab('studentsList'); }, 1500);
                 } else {

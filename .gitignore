@@ -48,3 +48,6 @@ desktop.ini
 
 # Sensitive/auth files
 secret_key.txt
+
+# User Uploads
+static/uploads/

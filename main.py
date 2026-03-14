@@ -469,6 +469,18 @@ async def get_pending_attendance(section_id: int, current_user: dict = Depends(g
         conn.close()
         raise HTTPException(status_code=403, detail="Section not found or access denied")
 
+    # Get active session bounds for this section to prevent bleed from earlier same-day sessions
+    now = datetime.now()
+    current_day = now.strftime("%A")
+    current_time = now.strftime("%H:%M")
+    
+    cursor.execute('''
+        SELECT start_time, end_time FROM timetable
+        WHERE faculty_id = ? AND section_id = ? AND day_of_week = ? 
+        AND ? BETWEEN start_time AND end_time
+    ''', (faculty_id, section_id, current_day, current_time))
+    active_slot = cursor.fetchone()
+
     cursor.execute('''
         SELECT a.*, s.name as student_name, s.reg_no 
         FROM attendance a 
@@ -478,6 +490,29 @@ async def get_pending_attendance(section_id: int, current_user: dict = Depends(g
     ''', (section_id,))
     records = [dict(row) for row in cursor.fetchall()]
     conn.close()
+
+    # Filter out records that are outside the current live timetable window.
+    if active_slot:
+        try:
+            sh, sm = map(int, active_slot["start_time"].split(':'))
+            eh, em = map(int, active_slot["end_time"].split(':'))
+            filtered_records = []
+            for r in records:
+                # Timestamps are normally stored as naive ISO strings from datetime.now()
+                # Use string splicing or fromisoformat to be safe
+                if isinstance(r["timestamp"], str):
+                    dt = datetime.fromisoformat(r["timestamp"])
+                else:
+                    dt = r["timestamp"]
+                
+                if dt.date() == now.date():
+                    if (sh, sm) <= (dt.hour, dt.minute) <= (eh, em):
+                        filtered_records.append(r)
+            return filtered_records
+        except Exception as e:
+            print("Error filtering by duration:", e)
+            return records
+
     return records
 
 @app.post("/attendance/submit/{section_id}")
@@ -1016,7 +1051,11 @@ async def iot_endpoint(websocket: WebSocket):
             # 2. SECONDARY/FALLBACK: RFID LOOKUP
             # If face failed or wasn't provided, try RFID
             if not student and rfid_id:
-                cursor.execute("SELECT * FROM students WHERE rfid_id = ?", (rfid_id,))
+                cursor.execute('''
+                    SELECT s.* FROM students s
+                    JOIN enrollments e ON s.id = e.student_id
+                    WHERE e.section_id = ? AND s.rfid_id = ?
+                ''', (section_id, rfid_id))
                 student = cursor.fetchone()
                 if student:
                     rfid_matches = True
